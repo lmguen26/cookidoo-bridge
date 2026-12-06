@@ -23,6 +23,14 @@ PORT = 8765
 TOKEN = secrets.token_urlsafe(24)
 MAX_PAGES = 50
 
+
+def diagnostic(error):
+    # Never print exception text: it may contain credentials, URLs or tokens.
+    status = getattr(error, 'status', None)
+    if not isinstance(status, int):
+        status = getattr(error, 'status_code', None)
+    return type(error).__name__ + (f' (HTTP {status})' if isinstance(status, int) and 100 <= status <= 599 else '')
+
 def plain(value):
     if dataclasses.is_dataclass(value):
         return plain(dataclasses.asdict(value))
@@ -61,7 +69,15 @@ def recipe_rows(value):
 async def pages(method):
     result, seen = [], set()
     for page in range(MAX_PAGES):
-        batch = plain(await method(page=page))
+        try:
+            # First call reproduces the successful standalone probe exactly.
+            batch = plain(await (method() if page == 0 else method(page=page)))
+        except Exception as error:
+            print(f"  Collections, page {page}: {diagnostic(error)}", flush=True)
+            if result:
+                return result, False
+            raise
+        print(f"  Collections, page {page}: {len(batch) if isinstance(batch,list) else '?'} résultats", flush=True)
         if not isinstance(batch, list):
             raise ValueError("Format de collections inattendu")
         if not batch:
@@ -113,7 +129,7 @@ class Bridge:
                 q = args.get("q","").strip()[:120]
                 if not q:
                     raise ValueError("Saisir un terme de recherche")
-                data = plain(await self.api.search_recipes(q, page=0, page_size=20))
+                data = plain(await self.api.search_recipes(q, page_size=5))
                 return {"recipes": recipe_rows(data), "data": data}
             if action == "details":
                 rid = args.get("id","")
@@ -121,6 +137,22 @@ class Bridge:
                     raise ValueError("Identifiant de recette officielle invalide")
                 return {"data": plain(await self.api.get_recipe_details(rid))}
             raise ValueError("Action inconnue")
+    async def probe(self):
+        checks = [
+            ("collections", self.api.get_custom_collections),
+            ("managed", self.api.get_managed_collections),
+            ("created", self.api.list_custom_recipes),
+            ("week", lambda: self.api.get_recipes_in_calendar_week(dt.date.today())),
+            ("search", lambda: self.api.search_recipes("poulet", page_size=5)),
+        ]
+        for name, action in checks:
+            try:
+                data = await action()
+                print(f"  {name}: OK", flush=True)
+            except Exception as error:
+                print(f"  {name}: {diagnostic(error)}", flush=True)
+            await asyncio.sleep(.5)
+
     def close(self):
         if self.session:
             self.run(self.session.close())
@@ -181,10 +213,16 @@ def handler(bridge):
                 args=json.loads(self.rfile.read(n))
                 if not isinstance(args,dict):
                     raise ValueError("Format invalide")
-                result=bridge.run(bridge.query(self.path.removeprefix("/api/"),args))
+                action=self.path.removeprefix("/api/")
+                if action not in ("collections","managed","created","week","search","details"):
+                    raise ValueError("Action inconnue")
+                print(f"[API] {action} : début", flush=True)
+                result=bridge.run(bridge.query(action,args))
+                print(f"[API] {action} : OK", flush=True)
                 self.send(200,json.dumps(result,ensure_ascii=False),"application/json; charset=utf-8")
             except Exception as e:
-                self.send(400,json.dumps({"error":"Échec : "+type(e).__name__},ensure_ascii=False),"application/json; charset=utf-8")
+                print(f"[API] Échec : {diagnostic(e)}", flush=True)
+                self.send(400,json.dumps({"error":"Échec : "+diagnostic(e)},ensure_ascii=False),"application/json; charset=utf-8")
     return Handler
 
 def main():
@@ -196,6 +234,8 @@ def main():
         bridge.run(bridge.connect(email,password))
         del email,password
         print("[2/3] Authentification réussie.", flush=True)
+        print("Vérification des appels en lecture seule :", flush=True)
+        bridge.run(bridge.probe())
         with ThreadingHTTPServer((HOST,PORT),handler(bridge)) as server:
             print("[3/3] Serveur local prêt.", flush=True)
             input("Appuyez sur Entrée pour ouvrir le navigateur.")
@@ -205,7 +245,7 @@ def main():
     except KeyboardInterrupt:
         print("Fermeture.")
     except Exception as e:
-        print("Échec :",type(e).__name__)
+        print("Échec :",diagnostic(e), flush=True)
     finally:
         bridge.close()
 
