@@ -1,0 +1,32 @@
+name: Cookidoo SDK smoke tests
+on:
+  push:
+    branches: [feat/cookidoo-api-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: cookidoo
+            python: '3.14'
+            module: cookidoo
+          - sdk: cookidoo-api
+            python: '3.13'
+            module: cookidoo_api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install public package
+        run: python -m pip install "${{ matrix.sdk }}"
+      - name: Import and inspect SDK (no credentials)
+        run: python scripts/probe_sdk.py "${{ matrix.sdk }}" "${{ matrix.module }}"
