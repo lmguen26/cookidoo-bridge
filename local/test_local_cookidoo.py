@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 from unittest.mock import AsyncMock
-from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount
+from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount, created_details
 
 class TestBridge(unittest.IsolatedAsyncioTestCase):
     async def test_pagination(self):
@@ -54,3 +54,13 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(r["servings"])
         self.assertEqual(r["yield_value"],350)
         self.assertIsNone(r["yield_unit"])
+
+    def test_created_free_text(self):
+        r=created_details({"id":"LOCAL_TEST_1","name":"Exemple","ingredients":["20 g farine","2 c. à thé sel","2 cm gingembre","3 œufs"]},"LOCAL_TEST_1")
+        self.assertEqual(r["kind"],"created")
+        self.assertEqual(r["ingredients"][0]["quantity"],20)
+        self.assertEqual(r["ingredients"][1]["unit"],"tsp")
+        self.assertIsNone(r["ingredients"][2]["quantity"])
+        self.assertIsNone(r["ingredients"][3]["quantity"])
+        self.assertEqual(r["ingredients"][3]["original_description"],"3 œufs")
+        self.assertIsNone(r["servings"])
