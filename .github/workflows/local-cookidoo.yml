@@ -1,7 +1,7 @@
 name: Local Cookidoo qualification
 on:
   push:
-    branches: [feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064]
+    branches: [feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064, feat/local-cookidoo-v0641]
   pull_request:
     paths: ['local/**', '.github/workflows/local-cookidoo.yml']
 permissions:
