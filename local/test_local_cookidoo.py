@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 from unittest.mock import AsyncMock
-from local_cookidoo import pages, recipe_rows
+from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details
 
 class TestBridge(unittest.IsolatedAsyncioTestCase):
     async def test_pagination(self):
@@ -24,3 +24,21 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
         rows=recipe_rows([{"id":"r1","name":"A","image_url":"https://assets.tmecosys.com/a.jpg"},{"id":"r2","name":"B","image_url":"https://evil.example/a.jpg"}])
         self.assertEqual(rows[0]["image"],"https://assets.tmecosys.com/a.jpg")
         self.assertNotIn("image",rows[1])
+
+    def test_amount(self):
+        self.assertEqual(ingredient_amount("250 g"), (250.0,"g"))
+        self.assertEqual(ingredient_amount("1,5 kg"), (1.5,"kg"))
+        for value in ["2 - 3 g","1 g à 2 g","1/2 l","2 c. à soupe","au goût","0 g","500 g de poulet"]:
+            self.assertEqual(ingredient_amount(value),(None,None))
+    def test_detail(self):
+        data={"name":"Test","serving_size":4,"ingredients":[{"id":"i1","name":"Épinards","description":"250 g","preparation":"lavés"},{"name":"Sel","description":"au goût"},{"description":"invalid"}]}
+        r=recipe_details(data,"r123")
+        self.assertEqual(r["servings"],4)
+        self.assertEqual(r["ingredients"][0]["normalized_name"],"epinards")
+        self.assertEqual(r["ingredients"][0]["quantity"],250)
+        self.assertEqual(r["ingredients"][1]["quantity_status"],"unresolved")
+        self.assertEqual(r["unrecognized_ingredient_count"],1)
+    def test_no_inferred_quantities(self):
+        r=recipe_details({"name":"Test","ingredients":None},"r1")
+        self.assertIsNone(r["servings"])
+        self.assertEqual(r["ingredient_status"],"unavailable")

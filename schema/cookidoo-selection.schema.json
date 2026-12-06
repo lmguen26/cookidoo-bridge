@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "source",
+    "generated_at",
+    "recipes",
+    "failures"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "source": {
+      "const": "cookidoo"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "recipes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "kind",
+          "id",
+          "title",
+          "servings",
+          "ingredients",
+          "ingredient_status",
+          "unrecognized_ingredient_count"
+        ],
+        "properties": {
+          "source": {
+            "const": "cookidoo"
+          },
+          "kind": {
+            "const": "official"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^r[0-9]+$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "servings": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "ingredients": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "source_id",
+                "name",
+                "normalized_name",
+                "original_description",
+                "preparation",
+                "quantity",
+                "unit",
+                "quantity_status"
+              ],
+              "properties": {
+                "source_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "normalized_name": {
+                  "type": "string"
+                },
+                "original_description": {
+                  "type": "string"
+                },
+                "preparation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "quantity": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "exclusiveMinimum": 0
+                },
+                "unit": {
+                  "enum": [
+                    "kg",
+                    "g",
+                    "ml",
+                    "cl",
+                    "dl",
+                    "l",
+                    "oz",
+                    "lb",
+                    null
+                  ]
+                },
+                "quantity_status": {
+                  "enum": [
+                    "parsed_needs_review",
+                    "unresolved"
+                  ]
+                }
+              }
+            }
+          },
+          "ingredient_status": {
+            "enum": [
+              "review_required",
+              "unavailable"
+            ]
+          },
+          "unrecognized_ingredient_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "error"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "error": {
+            "const": "detail_unavailable"
+          }
+        }
+      }
+    }
+  }
+}
