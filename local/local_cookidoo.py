@@ -99,6 +99,7 @@ class Bridge:
         self.session = None
         self.api = None
         self.lock = None
+        self.initial = {}
     def run(self, coro):
         future = asyncio.run_coroutine_threadsafe(coro, self.loop)
         try:
@@ -118,9 +119,14 @@ class Bridge:
                 data, complete = await pages(self.api.get_custom_collections)
                 return {"items": [{"name": c.get("name"), "recipes": recipe_rows(c)} for c in data], "complete": complete}
             if action == "managed":
-                data, complete = await pages(self.api.get_managed_collections)
+                if "managed" in self.initial:
+                    data, complete = self.initial["managed"], False
+                else:
+                    data, complete = await pages(self.api.get_managed_collections)
                 return {"items": [{"name": c.get("name"), "recipes": recipe_rows(c)} for c in data], "complete": complete}
             if action == "created":
+                if "created" in self.initial:
+                    return {"items": self.initial["created"]}
                 return {"items": plain(await self.api.list_custom_recipes())}
             if action == "week":
                 day = dt.date.fromisoformat(args.get("date",dt.date.today().isoformat()))
@@ -148,7 +154,11 @@ class Bridge:
         for name, action in checks:
             try:
                 data = await action()
-                print(f"  {name}: OK", flush=True)
+                if name in ("managed", "created"):
+                    self.initial[name] = plain(data)
+                    print(f"  {name}: OK ({len(self.initial[name])} entrées en mémoire)", flush=True)
+                else:
+                    print(f"  {name}: OK", flush=True)
             except Exception as error:
                 print(f"  {name}: {diagnostic(error)}", flush=True)
             await asyncio.sleep(.5)
@@ -161,7 +171,7 @@ class Bridge:
 
 PAGE = """<!doctype html><html lang="fr-CA"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cookidoo Bridge local</title>
 <style>*{box-sizing:border-box}body{font:16px system-ui;background:#f6f3eb;color:#243a30;max-width:900px;margin:auto;padding:20px}h1{color:#17483d}button,input{font:inherit;padding:12px;border:1px solid #c9d5cc;border-radius:12px;background:white}button{cursor:pointer;color:#17483d;font-weight:600}button:hover,button.active{background:#17483d;color:white}nav{display:flex;gap:8px;flex-wrap:wrap}article,details{background:white;border-radius:16px;padding:14px;margin:10px 0}#status{min-height:24px}pre{white-space:pre-wrap;overflow-wrap:anywhere}input{max-width:100%}small{color:#63726a}</style>
-<h1>Cookidoo Bridge 0.6.0-diagnostic.3</h1><p>Session locale · lecture seule · aucune modification de Cookidoo</p>
+<h1>Cookidoo Bridge 0.6.0-diagnostic.4</h1><p>Session locale · lecture seule · aucune modification de Cookidoo</p>
 <nav><button data-action="collections">Mes collections</button><button data-action="managed">Collections Cookidoo</button><button data-action="created">Mes créations</button><button data-action="week">Ma semaine</button></nav>
 <form id="search"><p><input id="q" placeholder="Poulet, saumon, lentilles…" required> <button>Rechercher</button></p></form>
 <label>Semaine du <input type="date" id="day"></label><p id="status" role="status"></p><main id="results"></main>
@@ -175,8 +185,9 @@ function raw(v){const d=node('details');d.append(node('summary','Données techni
 function card(r){const a=node('article');a.append(node('strong',r.name),node('p',r.minutes==null?r.id:r.minutes+' min · '+r.id));const b=node('button','Ingrédients / détails');b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{const d=await call('details',{id:r.id});a.append(raw(d.data));a.lastChild.open=true;}catch(e){status.textContent=e.message;}finally{busy=false;b.disabled=false}};a.append(b);return a}
 async function call(action,args={}){const response=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Local-Token':token},body:JSON.stringify(args)});const data=await response.json();if(!response.ok)throw Error(data.error||'Erreur');return data}
 async function show(action,args={}){if(busy)return;busy=true;status.textContent='Lecture Cookidoo…';out.replaceChildren();try{const d=await call(action,args);
-if(action==='collections'||action==='managed'){const unique=new Set(d.items.flatMap(c=>c.recipes.map(r=>r.id)));status.textContent=d.items.length+' collections · '+unique.size+' recettes distinctes'+(d.complete?'':' · pagination incomplète');for(const c of d.items){const box=node('details');box.append(node('summary',c.name+' ('+c.recipes.length+')'));for(const r of c.recipes)box.append(card(r));out.append(box)}}
+if(action==='collections'||action==='managed'){const unique=new Set(d.items.flatMap(c=>c.recipes.map(r=>r.id)));status.textContent=d.items.length+' collections · '+unique.size+' recettes distinctes'+(d.complete?'':' · première page ou pagination incomplète');for(const c of d.items){const box=node('details');box.append(node('summary',c.name+' ('+c.recipes.length+')'));for(const r of c.recipes)box.append(card(r));out.append(box)}}
 else if(action==='search'){status.textContent=d.recipes.length+' recettes reconnues';for(const r of d.recipes)out.append(card(r));out.append(raw(d.data))}
+else if(action==='created'){status.textContent=d.items.length+' créations · données en mémoire au démarrage';for(const r of d.items){const a=node('article');a.append(node('strong',r.name||r.title||'Recette personnelle'),raw(r));out.append(a)}}
 else {status.textContent=d.items.length===0?'Aucune entrée retournée':'Lecture réussie';out.append(raw(d.items));out.lastChild.open=true}
 }catch(e){status.textContent=e.message}finally{busy=false}}
 document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>show(b.dataset.action,{date:day.value}));document.querySelector('#search').onsubmit=e=>{e.preventDefault();show('search',{q:document.querySelector('#q').value})};
