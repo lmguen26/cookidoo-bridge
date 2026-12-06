@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "week_start": "2026-12-07",
+  "timezone": "America/Toronto",
+  "generated_at": "2026-12-05T23:00:00Z",
+  "confirmed": true,
+  "meals": [
+    {
+      "date": "2026-12-07",
+      "slot": "dinner",
+      "title": "Pan-Seared Trout with Ginger-Soy Sauce",
+      "portions": 4,
+      "recipe_ref": {
+        "kind": "bridge",
+        "slug": "trout-ginger-soy",
+        "cookidoo_id": null,
+        "cookidoo_url": null
+      }
+    },
+    {
+      "date": "2026-12-08",
+      "slot": "dinner",
+      "title": "Porc mijoté",
+      "portions": 4,
+      "recipe_ref": {
+        "kind": "manual",
+        "slug": null,
+        "cookidoo_id": null,
+        "cookidoo_url": null
+      }
+    }
+  ]
+}
