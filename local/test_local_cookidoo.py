@@ -1,7 +1,8 @@
 import asyncio
+import datetime as dt
 import unittest
 from unittest.mock import AsyncMock
-from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount, created_details, media, Bridge
+from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount, created_details, media, Bridge, calendar_snapshot
 
 class TestBridge(unittest.IsolatedAsyncioTestCase):
     async def test_pagination(self):
@@ -86,3 +87,62 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["recipe"]["image"],"https://assets.tmecosys.com/example")
         result=await bridge.query("search",{"q":"deuxieme"})
         self.assertEqual(result["recipes"][0]["id"],"r2")
+
+    def calendar_bridge(self, rows):
+        b=Bridge.__new__(Bridge)
+        b.lock=asyncio.Lock()
+        b.initial={"created":[{"id":"LOCAL_TEST","name":"Création test"}]}
+        b.detail_cache={"r1":{"recipe":{"title":"Test officiel"}}}
+        b.calendar_pending=None
+        b.calendar_uncertain=set()
+        b.api=AsyncMock()
+        b.api.get_recipes_in_calendar_week.side_effect=rows
+        return b
+    def day_rows(self, recipes=None, custom=None):
+        return [{"id":dt.date.today().isoformat(),"title":"Test","recipes":recipes or [],"customer_recipe_ids":custom or []}]
+    async def test_calendar_official_confirm_and_replay(self):
+        empty=self.day_rows()
+        added=self.day_rows([{"id":"r1","name":"Test officiel","is_custom":False}])
+        b=self.calendar_bridge([empty,empty,added])
+        p=await b.query("calendar_preview",{"date":dt.date.today().isoformat(),"id":"r1","kind":"official"})
+        b.api.add_recipes_to_calendar.assert_not_awaited()
+        r=await b.query("calendar_confirm",{"confirmation":p["confirmation"]})
+        self.assertEqual(r["status"],"verified")
+        b.api.add_recipes_to_calendar.assert_awaited_once_with(dt.date.today(),["r1"])
+        with self.assertRaises(ValueError):
+            await b.query("calendar_confirm",{"confirmation":p["confirmation"]})
+    async def test_calendar_custom_confirm(self):
+        empty=self.day_rows()
+        b=self.calendar_bridge([empty,empty,self.day_rows(custom=["LOCAL_TEST"])])
+        p=await b.query("calendar_preview",{"date":dt.date.today().isoformat(),"id":"LOCAL_TEST","kind":"created"})
+        r=await b.query("calendar_confirm",{"confirmation":p["confirmation"]})
+        self.assertEqual(r["status"],"verified")
+        b.api.add_custom_recipes_to_calendar.assert_awaited_once_with(dt.date.today(),["LOCAL_TEST"])
+    async def test_calendar_occupied_and_changed(self):
+        empty=self.day_rows()
+        occupied=self.day_rows([{"id":"r2","name":"Autre"}])
+        b=self.calendar_bridge([occupied,empty,occupied])
+        args={"date":dt.date.today().isoformat(),"id":"r1","kind":"official"}
+        self.assertEqual((await b.query("calendar_preview",args))["status"],"occupied")
+        p=await b.query("calendar_preview",args)
+        self.assertEqual((await b.query("calendar_confirm",{"confirmation":p["confirmation"]}))["status"],"changed")
+        b.api.add_recipes_to_calendar.assert_not_awaited()
+    async def test_calendar_ambiguous_write_no_retry(self):
+        empty=self.day_rows()
+        b=self.calendar_bridge([empty,empty,empty,empty])
+        b.api.add_recipes_to_calendar.side_effect=TimeoutError()
+        args={"date":dt.date.today().isoformat(),"id":"r1","kind":"official"}
+        p=await b.query("calendar_preview",args)
+        self.assertEqual((await b.query("calendar_confirm",{"confirmation":p["confirmation"]}))["status"],"uncertain")
+        self.assertEqual((await b.query("calendar_preview",args))["status"],"uncertain")
+        b.api.add_recipes_to_calendar.assert_awaited_once()
+    async def test_calendar_duplicate_and_bad_shape(self):
+        b=self.calendar_bridge([self.day_rows(custom=["LOCAL_TEST"]),[]])
+        args={"date":dt.date.today().isoformat(),"id":"LOCAL_TEST","kind":"created"}
+        self.assertEqual((await b.query("calendar_preview",args))["status"],"already_present")
+        with self.assertRaises(ValueError):
+            await b.query("calendar_preview",args)
+        b.api.add_custom_recipes_to_calendar.assert_not_awaited()
+    def test_german_units(self):
+        self.assertEqual(parse_amount("1 TL"),(1,None,"tsp"))
+        self.assertEqual(parse_amount("2 EL"),(2,None,"tbsp"))
