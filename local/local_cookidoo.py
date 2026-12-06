@@ -192,10 +192,14 @@ def main():
     try:
         email=input("Courriel Cookidoo : ").strip()
         password=getpass.getpass("Mot de passe Cookidoo : ")
+        print("[1/3] Connexion à Cookidoo Canada...", flush=True)
         bridge.run(bridge.connect(email,password))
         del email,password
+        print("[2/3] Authentification réussie.", flush=True)
         with ThreadingHTTPServer((HOST,PORT),handler(bridge)) as server:
-            print(f"Connexion réussie. Ouvrir http://{HOST}:{PORT}/ ; Ctrl+C pour fermer.")
+            print("[3/3] Serveur local prêt.", flush=True)
+            input("Appuyez sur Entrée pour ouvrir le navigateur.")
+            print(f"http://{HOST}:{PORT}/ ; Ctrl+C pour fermer.", flush=True)
             webbrowser.open(f"http://{HOST}:{PORT}/")
             server.serve_forever()
     except KeyboardInterrupt:
