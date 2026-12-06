@@ -19,3 +19,8 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows,[{"id":"r123","name":"Poulet","minutes":30}])
     def test_nested(self):
         self.assertEqual(recipe_rows({"results":[{"id":"r42","title":"Saumon"}]})[0]["id"],"r42")
+
+    def test_photo_optional_and_allowed(self):
+        rows=recipe_rows([{"id":"r1","name":"A","image_url":"https://assets.tmecosys.com/a.jpg"},{"id":"r2","name":"B","image_url":"https://evil.example/a.jpg"}])
+        self.assertEqual(rows[0]["image"],"https://assets.tmecosys.com/a.jpg")
+        self.assertNotIn("image",rows[1])
