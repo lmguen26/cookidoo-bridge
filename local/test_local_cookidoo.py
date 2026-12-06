@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 from unittest.mock import AsyncMock
-from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount, created_details
+from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount, created_details, media
 
 class TestBridge(unittest.IsolatedAsyncioTestCase):
     async def test_pagination(self):
@@ -61,6 +61,13 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r["ingredients"][0]["quantity"],20)
         self.assertEqual(r["ingredients"][1]["unit"],"tsp")
         self.assertIsNone(r["ingredients"][2]["quantity"])
-        self.assertIsNone(r["ingredients"][3]["quantity"])
+        self.assertEqual(r["ingredients"][3]["quantity"],3)
         self.assertEqual(r["ingredients"][3]["original_description"],"3 œufs")
         self.assertIsNone(r["servings"])
+
+    def test_media(self):
+        self.assertEqual(media({"thumbnail":"https://assets.tmecosys.com/a.jpg"})["image"],"https://assets.tmecosys.com/a.jpg")
+        self.assertIsNone(media({"thumbnail":"https://tmecosys.com.evil.example/a.jpg"})["image"])
+    def test_culinary_extensions(self):
+        self.assertEqual(parse_amount("2 sprigs"),(2,None,"sprig"))
+        self.assertEqual(parse_amount("1 litre"),(1,None,"l"))
