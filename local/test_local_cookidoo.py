@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 from unittest.mock import AsyncMock
-from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details
+from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount
 
 class TestBridge(unittest.IsolatedAsyncioTestCase):
     async def test_pagination(self):
@@ -28,12 +28,13 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
     def test_amount(self):
         self.assertEqual(ingredient_amount("250 g"), (250.0,"g"))
         self.assertEqual(ingredient_amount("1,5 kg"), (1.5,"kg"))
-        for value in ["2 - 3 g","1 g à 2 g","1/2 l","2 c. à soupe","au goût","0 g","500 g de poulet"]:
+        for value in ["2 - 3 g","1 g à 2 g","1/2 l","au goût","0 g","500 g de poulet"]:
             self.assertEqual(ingredient_amount(value),(None,None))
     def test_detail(self):
         data={"name":"Test","serving_size":4,"ingredients":[{"id":"i1","name":"Épinards","description":"250 g","preparation":"lavés"},{"name":"Sel","description":"au goût"},{"description":"invalid"}]}
         r=recipe_details(data,"r123")
-        self.assertEqual(r["servings"],4)
+        self.assertIsNone(r["servings"])
+        self.assertEqual(r["yield_value"],4)
         self.assertEqual(r["ingredients"][0]["normalized_name"],"epinards")
         self.assertEqual(r["ingredients"][0]["quantity"],250)
         self.assertEqual(r["ingredients"][1]["quantity_status"],"unresolved")
@@ -42,3 +43,14 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
         r=recipe_details({"name":"Test","ingredients":None},"r1")
         self.assertIsNone(r["servings"])
         self.assertEqual(r["ingredient_status"],"unavailable")
+
+    def test_observed_quantity_formats(self):
+        for raw, expected in [("6",(6,None,"unité")),("2 tsp",(2,None,"tsp")),("1 c. à café",(1,None,"tsp")),("0.25 de c. à café",(.25,None,"tsp")),("1 pincée",(1,None,"pinch")),("1 branche",(1,None,"sprig")),("2 - 3",(2,3,"unité")),("60 - 100 g",(60,100,"g"))]:
+            self.assertEqual(parse_amount(raw),expected)
+        for raw in ["3 - 2 g","0 g","au goût","1/2 l","500 g de poulet"]:
+            self.assertEqual(parse_amount(raw),(None,None,None))
+    def test_unknown_yield(self):
+        r=recipe_details({"serving_size":350,"ingredients":[]},"r1")
+        self.assertIsNone(r["servings"])
+        self.assertEqual(r["yield_value"],350)
+        self.assertIsNone(r["yield_unit"])
