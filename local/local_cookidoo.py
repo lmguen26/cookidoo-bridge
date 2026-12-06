@@ -161,7 +161,7 @@ class Bridge:
 
 PAGE = """<!doctype html><html lang="fr-CA"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cookidoo Bridge local</title>
 <style>*{box-sizing:border-box}body{font:16px system-ui;background:#f6f3eb;color:#243a30;max-width:900px;margin:auto;padding:20px}h1{color:#17483d}button,input{font:inherit;padding:12px;border:1px solid #c9d5cc;border-radius:12px;background:white}button{cursor:pointer;color:#17483d;font-weight:600}button:hover,button.active{background:#17483d;color:white}nav{display:flex;gap:8px;flex-wrap:wrap}article,details{background:white;border-radius:16px;padding:14px;margin:10px 0}#status{min-height:24px}pre{white-space:pre-wrap;overflow-wrap:anywhere}input{max-width:100%}small{color:#63726a}</style>
-<h1>Cookidoo Bridge</h1><p>Session locale · lecture seule · aucune modification de Cookidoo</p>
+<h1>Cookidoo Bridge 0.6.0-diagnostic.3</h1><p>Session locale · lecture seule · aucune modification de Cookidoo</p>
 <nav><button data-action="collections">Mes collections</button><button data-action="managed">Collections Cookidoo</button><button data-action="created">Mes créations</button><button data-action="week">Ma semaine</button></nav>
 <form id="search"><p><input id="q" placeholder="Poulet, saumon, lentilles…" required> <button>Rechercher</button></p></form>
 <label>Semaine du <input type="date" id="day"></label><p id="status" role="status"></p><main id="results"></main>
@@ -226,6 +226,8 @@ def handler(bridge):
     return Handler
 
 def main():
+    print("Cookidoo Bridge 0.6.0-diagnostic.3", flush=True)
+    print("Fichier :", __file__, flush=True)
     bridge=Bridge()
     try:
         email=input("Courriel Cookidoo : ").strip()
