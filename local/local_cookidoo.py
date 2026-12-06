@@ -1,4 +1,4 @@
-"""Local read-only Cookidoo qualification UI. No credentials on disk."""
+"""Local Cookidoo UI with explicitly confirmed calendar additions. No credentials on disk."""
 import asyncio
 import concurrent.futures
 import dataclasses
@@ -12,6 +12,7 @@ import unicodedata
 import math
 import secrets
 import threading
+import time
 import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -112,7 +113,7 @@ def parse_amount(description):
     high = float(match[2].replace(",", ".")) if match[2] else None
     unit = re.sub(r"^de\s+", "", match[3].strip())
     aliases = {"": "unité", "g": "g", "kg": "kg", "ml": "ml", "cl": "cl", "dl": "dl", "l": "l", "oz": "oz", "lb": "lb",
-               "tsp": "tsp", "c. a cafe": "tsp", "c. a the": "tsp", "tbsp": "tbsp", "c. a soupe": "tbsp",
+               "tl": "tsp", "el": "tbsp", "tsp": "tsp", "c. a cafe": "tsp", "c. a the": "tsp", "tbsp": "tbsp", "c. a soupe": "tbsp",
                "pinch": "pinch", "pincee": "pinch", "pincees": "pinch", "sprig": "sprig", "sprigs": "sprig", "cube": "cube", "cubes": "cube", "litre": "l", "litres": "l", "brin": "sprig", "brins": "sprig", "branche": "sprig", "branches": "sprig",
                "unite": "unité", "unites": "unité"}
     if unit not in aliases or not math.isfinite(low) or low <= 0 or low > 1e7 or (high is not None and (not math.isfinite(high) or high < low or high > 1e7)):
@@ -207,6 +208,41 @@ async def pages(method):
         await asyncio.sleep(.35)
     return result, False
 
+def calendar_snapshot(data, day):
+    """Fail closed unless the SDK returns an identifiable day and both ID lists."""
+    data = plain(data)
+    if not isinstance(data, list):
+        raise ValueError("Format de calendrier inconnu")
+    matches = [d for d in data if isinstance(d,dict) and d.get("id")==day.isoformat()]
+    if len(matches)!=1:
+        raise ValueError("Date absente ou ambiguë dans le calendrier")
+    d=matches[0]
+    if not isinstance(d.get("recipes"),list) or not isinstance(d.get("customer_recipe_ids"),list):
+        raise ValueError("Liste de recettes incomplète")
+    result={}
+    for r in d["recipes"]:
+        if not isinstance(r,dict) or not isinstance(r.get("id"),str) or not isinstance(r.get("is_custom",False),bool):
+            raise ValueError("Entrée de calendrier inconnue")
+        kind="created" if r.get("is_custom") else "official"
+        rid=r["id"]
+        if not re.fullmatch(r"r[0-9]{1,20}" if kind=="official" else r"[A-Za-z0-9_-]{1,100}",rid):
+            raise ValueError("Identifiant de calendrier inconnu")
+        result[(kind,rid)]={"kind":kind,"id":rid,"title":r.get("name") or rid}
+    for rid in d["customer_recipe_ids"]:
+        if not isinstance(rid,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",rid):
+            raise ValueError("Identifiant de création inconnu")
+        result.setdefault(("created",rid),{"kind":"created","id":rid,"title":rid})
+    return result
+
+def calendar_day(value):
+    if not isinstance(value,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",value):
+        raise ValueError("Date invalide")
+    day=dt.date.fromisoformat(value)
+    today=dt.date.today()
+    if not today<=day<=today+dt.timedelta(days=90):
+        raise ValueError("Choisir une date entre aujourd'hui et les 90 prochains jours")
+    return day
+
 class Bridge:
     def __init__(self):
         self.loop = asyncio.new_event_loop()
@@ -217,6 +253,8 @@ class Bridge:
         self.lock = None
         self.initial = {}
         self.detail_cache = {}
+        self.calendar_pending = None
+        self.calendar_uncertain = set()
     def run(self, coro):
         future = asyncio.run_coroutine_threadsafe(coro, self.loop)
         try:
@@ -230,8 +268,90 @@ class Bridge:
         cfg = CookidooConfig(email=email, password=password, localization=CookidooLocalizationConfig(country_code="ca",language="fr-CA",url="https://cookidoo.ca/foundation/fr-CA"))
         self.api = Cookidoo(self.session, cfg=cfg)
         await self.api.login()
+    async def calendar_read(self,day):
+        data=await self.api.get_recipes_in_calendar_week(day)
+        rows=calendar_snapshot(data,day)
+        for key,row in rows.items():
+            if key[0]=="created":
+                record=next((r for r in self.initial.get("created",[]) if isinstance(r,dict) and r.get("id")==key[1]),None)
+                if record:
+                    row["title"]=record.get("name") or row["title"]
+        return rows
+
+    async def calendar_preview(self,args):
+        self.calendar_pending=None
+        day=calendar_day(args.get("date"))
+        rid,kind=args.get("id"),args.get("kind")
+        if kind not in ("official","created") or not isinstance(rid,str) or not re.fullmatch(r"r[0-9]{1,20}" if kind=="official" else r"[A-Za-z0-9_-]{1,100}",rid):
+            raise ValueError("Recette invalide")
+        if kind=="created":
+            record=next((r for r in self.initial.get("created",[]) if isinstance(r,dict) and r.get("id")==rid),None)
+            if record is None:
+                raise ValueError("Création inconnue")
+            title=record.get("name") or rid
+        else:
+            detail=self.detail_cache.get(rid)
+            if detail is None:
+                data=plain(await self.api.get_recipe_details(rid))
+                detail={"data":data,"recipe":recipe_details(data,rid)}
+                self.detail_cache[rid]=detail
+            title=detail["recipe"].get("title") or rid
+        rows=await self.calendar_read(day)
+        key=(kind,rid)
+        result={"date":day.isoformat(),"title":title,"entries":list(rows.values()),"status":"ready","confirmation":None}
+        if key in rows:
+            result["status"]="already_present"
+        elif (day,key) in self.calendar_uncertain:
+            result["status"]="uncertain"
+        elif rows:
+            result["status"]="occupied"
+        else:
+            token=secrets.token_urlsafe(24)
+            self.calendar_pending=(token,time.monotonic()+120,day,key,title,frozenset(rows))
+            result["confirmation"]=token
+        return result
+
+    async def calendar_confirm(self,args):
+        pending=self.calendar_pending
+        self.calendar_pending=None
+        token=args.get("confirmation")
+        if not pending or not isinstance(token,str) or not secrets.compare_digest(token,pending[0]) or time.monotonic()>pending[1]:
+            raise ValueError("Confirmation absente, utilisée ou expirée")
+        _,_,day,key,title,before=pending
+        calendar_day(day.isoformat())
+        current=await self.calendar_read(day)
+        if key in current:
+            return {"status":"already_present","date":day.isoformat(),"title":title,"entries":list(current.values())}
+        if frozenset(current)!=before or current:
+            return {"status":"changed","date":day.isoformat(),"title":title,"entries":list(current.values())}
+        if (day,key) in self.calendar_uncertain:
+            return {"status":"uncertain","date":day.isoformat(),"title":title}
+        self.calendar_uncertain.add((day,key))
+        kind,rid=key
+        try:
+            if kind=="created":
+                await self.api.add_custom_recipes_to_calendar(day,[rid])
+            else:
+                await self.api.add_recipes_to_calendar(day,[rid])
+        except Exception as error:
+            print("  Écriture calendrier : "+diagnostic(error),flush=True)
+        # Never retry a mutation automatically, even if the response failed.
+        try:
+            after=await self.calendar_read(day)
+        except Exception as error:
+            print("  Vérification calendrier : "+diagnostic(error),flush=True)
+            return {"status":"uncertain","date":day.isoformat(),"title":title}
+        if key in after:
+            self.calendar_uncertain.discard((day,key))
+            return {"status":"verified","date":day.isoformat(),"title":title,"entries":list(after.values())}
+        return {"status":"uncertain","date":day.isoformat(),"title":title,"entries":list(after.values())}
+
     async def query(self, action, args):
         async with self.lock:
+            if action == "calendar_preview":
+                return await self.calendar_preview(args)
+            if action == "calendar_confirm":
+                return await self.calendar_confirm(args)
             if action == "collections":
                 data, complete = await pages(self.api.get_custom_collections)
                 return {"items": [{"name": c.get("name"), "recipes": recipe_rows(c)} for c in data], "complete": complete}
@@ -297,16 +417,16 @@ class Bridge:
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.thread.join(timeout=3)
 
-PAGE = """<!doctype html><html lang="fr-CA"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cookidoo Bridge 0.6.3.4</title>
+PAGE = """<!doctype html><html lang="fr-CA"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cookidoo Bridge 0.6.4</title>
 <style>
 .ingredients{padding-left:20px}.ingredients li{margin:7px 0}.review{color:#805a20}.exportbar{background:white;padding:14px;border-radius:12px;margin:10px 0}
 *{box-sizing:border-box}body{font:16px system-ui;background:#f5f4ee;color:#22392e;max-width:1100px;margin:auto;padding:20px}h1{margin:0;color:#17483d;font-size:28px}p{line-height:1.5}small{color:#63726a}button,input,select{font:inherit;padding:11px;border:1px solid #bacbc1;border-radius:10px;background:white;color:inherit}button{cursor:pointer;font-weight:600}button:disabled{opacity:.5;cursor:wait}button:hover,button.active{background:#17483d;color:white}nav,.toolbar,.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}nav{margin:22px 0}.toolbar{padding:14px;background:#e8eee7;border-radius:12px;margin:12px 0}.toolbar input{flex:1;min-width:180px}#q{width:min(100%,420px)}#status{min-height:24px}article{background:white;border:1px solid #dce4db;border-radius:14px;overflow:hidden;padding:14px}article img{width:100%;height:145px;object-fit:cover;border-radius:8px}article h3{font-size:17px;margin:8px 0}article p{font-size:14px;margin:7px 0}article .actions{margin-top:10px}article button,article a{font-size:13px}article a{color:#17483d}details{background:#fff;border-radius:10px;padding:12px;margin:8px 0}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}input{max-width:100%}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:12px;margin:12px 0}.placeholder{height:90px;background:#edf1e9;display:grid;place-items:center;color:#526b58;font-size:13px;border-radius:8px}.selected{border:2px solid #34765b}.pill{font-size:12px;color:#526b58}.notice{color:#526b58;font-size:13px}@media(max-width:500px){body{padding:12px}.cards{grid-template-columns:1fr}button{padding:10px}}
 </style>
-<header><h1>Cookidoo Bridge</h1><small>V0.6.3.4 · session locale · lecture seule</small></header>
+<header><h1>Cookidoo Bridge</h1><small>V0.6.4 · session locale · ajout au calendrier sur confirmation</small></header>
 <nav id="nav"><button data-action="collections">Mes collections</button><button data-action="managed">Collections Cookidoo</button><button data-action="created">Mes créations</button><button data-action="week">Ma semaine</button><button data-action="selection" id="selectionBtn">Sélection (0)</button></nav>
 <form id="search"><div class="actions"><input id="q" placeholder="Poulet, saumon, lentilles…" required maxlength="120"><button id="searchBtn">Rechercher sur Cookidoo</button><button type="button" id="resetSearch">Réinitialiser la recherche</button></div></form>
 <div class="toolbar"><input id="filter" placeholder="Filtrer les résultats affichés" aria-label="Filtre local"><select id="duration" aria-label="Durée maximale"><option value="">Toutes les durées</option><option value="30">30 min ou moins</option><option value="45">45 min ou moins</option><option value="60">60 min ou moins</option></select><select id="sort" aria-label="Tri"><option value="original">Ordre d'origine</option><option value="name">Titre A–Z</option><option value="time">Durée croissante</option></select></div>
-<label>Semaine du <input type="date" id="day"></label><p id="status" role="status">Choisir une section ou lancer une recherche.</p><main id="results"></main>
+<label>Date du calendrier <input type="date" id="day"></label><section id="calendarPanel" hidden class="exportbar"></section><p id="status" role="status">Choisir une section ou lancer une recherche.</p><main id="results"></main>
 <script>
 const token=TOKEN_PLACEHOLDER;
 const out=document.querySelector('#results'),status=document.querySelector('#status');
@@ -320,10 +440,16 @@ function detailPanel(d){const section=node('section');const r=d.recipe;section.a
 async function exportSelection(button){if(busy||!selected.size)return;busy=true;button.disabled=true;const recipes=[],failures=[];const batch=[...selected.values()];try{for(const r of batch){status.textContent='Lecture '+(recipes.length+failures.length+1)+' / '+batch.length+' : '+r.name;try{if(!cache.has('detail:'+(r.kind||'official')+':'+r.id)){cache.set('detail:'+(r.kind||'official')+':'+r.id,await call('details',{id:r.id,kind:r.kind||'official'}));await new Promise(resolve=>setTimeout(resolve,500))}const detail=cache.get('detail:'+(r.kind||'official')+':'+r.id).recipe;recipes.push({...detail,title:detail.title||r.name,image:detail.image||r.image||null,url:detail.url||r.url||null})}catch(e){failures.push({id:r.id,kind:r.kind||'official',title:r.name,error:'detail_unavailable'})}}const payload={version:'1.3',source:'cookidoo',generated_at:new Date().toISOString(),recipes,failures};const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=node('a');a.href=url;a.download='cookidoo-selection.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);status.textContent=recipes.length+' recettes exportées · '+failures.length+' échecs · quantités à valider'}finally{busy=false;button.disabled=false;void drainPhotos()}}
 function recipeKey(r){return (r.kind||"official")+":"+r.id}
 function clearFilters(){document.querySelector("#filter").value="";document.querySelector("#duration").value="";document.querySelector("#sort").value="original"}
-function resetSearch(){if(busy){status.textContent="Une opération est en cours. Réessayer après sa fin.";return}clearFilters();document.querySelector("#q").value="";viewEpoch++;photoQueue=[];current=null;out.replaceChildren();document.querySelectorAll("#nav button").forEach(b=>b.classList.remove("active"));status.textContent="Nouvelle recherche · "+selected.size+" recettes conservées";document.querySelector("#q").focus()}
+function resetSearch(){if(busy){status.textContent="Une opération est en cours. Réessayer après sa fin.";return}closeCalendar();clearFilters();document.querySelector("#q").value="";viewEpoch++;photoQueue=[];current=null;out.replaceChildren();document.querySelectorAll("#nav button").forEach(b=>b.classList.remove("active"));status.textContent="Nouvelle recherche · "+selected.size+" recettes conservées";document.querySelector("#q").focus()}
 function updateSelection(){selectionBtn.textContent='Sélection ('+selected.size+')'}
 function visible(rows){const q=norm(document.querySelector('#filter').value),max=Number(document.querySelector('#duration').value),sort=document.querySelector('#sort').value;let a=rows.filter(r=>norm(r.name).includes(q)&&(!max||(Number.isFinite(r.minutes)&&r.minutes<=max)));if(sort==='name')a.sort((x,y)=>x.name.localeCompare(y.name,'fr'));if(sort==='time')a.sort((x,y)=>(x.minutes??Infinity)-(y.minutes??Infinity));return a}
-function card(r){const known=photoCache.get(recipeKey(r));if(known)r={...r,...known};const a=node('article');if(selected.has((r.kind||'official')+':'+r.id))a.classList.add('selected');a.append(placeholder());if(safeMedia(r.image))setPhoto(a,r.image,r.name);else if(r.kind!=='created')observePhoto(a,r);a.append(node('h3',r.name),node('p',r.minutes==null?'Durée non disponible':r.minutes+' min'));const bar=node('div');bar.className='actions';const choose=node('button',selected.has((r.kind||'official')+':'+r.id)?'Retirer':'Sélectionner');choose.onclick=()=>{if(selected.has((r.kind||'official')+':'+r.id))selected.delete((r.kind||'official')+':'+r.id);else selected.set((r.kind||'official')+':'+r.id,{id:r.id,kind:r.kind||'official',name:r.name,minutes:r.minutes??null,image:r.image||null,url:r.url||null});updateSelection();if(current?.action==='selection')render();else{choose.textContent=selected.has((r.kind||'official')+':'+r.id)?'Retirer':'Sélectionner';a.classList.toggle('selected',selected.has((r.kind||'official')+':'+r.id))}};const b=node('button','Détails');b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{if(!cache.has('detail:'+(r.kind||'official')+':'+r.id))cache.set('detail:'+(r.kind||'official')+':'+r.id,await call('details',{id:r.id,kind:r.kind||'official'}));const previous=a.querySelector('.recipe-detail');if(previous){previous.hidden=!previous.hidden}else{const result=cache.get('detail:'+(r.kind||'official')+':'+r.id);rememberMedia(r,result.recipe);setPhoto(a,result.recipe.image,r.name);const d=detailPanel(result);d.className='recipe-detail';a.append(d)}}catch(e){status.textContent=e.message}finally{busy=false;b.disabled=false;void drainPhotos()}};bar.append(choose,b);const url=safeRecipe(r.url)||(r.kind!=='created'?'https://cookidoo.ca/recipes/recipe/fr-CA/'+r.id:null);if(url){const link=node('a','Cookidoo');link.href=url;link.target='_blank';link.rel='noopener noreferrer';bar.append(link)}a.append(bar);return a}
+function card(r){const known=photoCache.get(recipeKey(r));if(known)r={...r,...known};const a=node('article');if(selected.has((r.kind||'official')+':'+r.id))a.classList.add('selected');a.append(placeholder());if(safeMedia(r.image))setPhoto(a,r.image,r.name);else if(r.kind!=='created')observePhoto(a,r);a.append(node('h3',r.name),node('p',r.minutes==null?'Durée non disponible':r.minutes+' min'));const bar=node('div');bar.className='actions';const choose=node('button',selected.has((r.kind||'official')+':'+r.id)?'Retirer':'Sélectionner');choose.onclick=()=>{if(selected.has((r.kind||'official')+':'+r.id))selected.delete((r.kind||'official')+':'+r.id);else selected.set((r.kind||'official')+':'+r.id,{id:r.id,kind:r.kind||'official',name:r.name,minutes:r.minutes??null,image:r.image||null,url:r.url||null});updateSelection();if(current?.action==='selection')render();else{choose.textContent=selected.has((r.kind||'official')+':'+r.id)?'Retirer':'Sélectionner';a.classList.toggle('selected',selected.has((r.kind||'official')+':'+r.id))}};const b=node('button','Détails');b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{if(!cache.has('detail:'+(r.kind||'official')+':'+r.id))cache.set('detail:'+(r.kind||'official')+':'+r.id,await call('details',{id:r.id,kind:r.kind||'official'}));const previous=a.querySelector('.recipe-detail');if(previous){previous.hidden=!previous.hidden}else{const result=cache.get('detail:'+(r.kind||'official')+':'+r.id);rememberMedia(r,result.recipe);setPhoto(a,result.recipe.image,r.name);const d=detailPanel(result);d.className='recipe-detail';a.append(d)}}catch(e){status.textContent=e.message}finally{busy=false;b.disabled=false;void drainPhotos()}};const plan=node('button','Planifier');plan.onclick=()=>previewCalendar(r);bar.append(choose,b,plan);const url=safeRecipe(r.url)||(r.kind!=='created'?'https://cookidoo.ca/recipes/recipe/fr-CA/'+r.id:null);if(url){const link=node('a','Cookidoo');link.href=url;link.target='_blank';link.rel='noopener noreferrer';bar.append(link)}a.append(bar);return a}
+const calendarPanel=document.querySelector('#calendarPanel');
+function closeCalendar(){calendarPanel.hidden=true;calendarPanel.replaceChildren()}
+function calendarMessage(code){return ({ready:'Date libre. Confirmer pour ajouter la recette.',already_present:'Cette recette est déjà planifiée. Aucun ajout.',occupied:'Cette date contient déjà des recettes. Pour ce premier essai, choisir une date libre.',changed:'Le calendrier a changé depuis l’aperçu. Aucun ajout.',verified:'Ajout confirmé par une nouvelle lecture Cookidoo.',uncertain:'Résultat incertain. Vérifier dans Cookidoo avant tout nouvel essai. Aucun nouvel envoi automatique.'})[code]||'Résultat inconnu'}
+function displayCalendar(data){calendarPanel.hidden=false;calendarPanel.replaceChildren(node('h3',data.title+' — '+data.date),node('p',calendarMessage(data.status)));if(data.entries?.length){const ul=node('ul');for(const r of data.entries)ul.append(node('li',r.title+' · '+(r.kind==='created'?'création':'officielle')));calendarPanel.append(ul)}const close=node('button','Fermer');close.onclick=closeCalendar;calendarPanel.append(close)}
+async function previewCalendar(r){if(busy){status.textContent='Opération en cours';return}busy=true;photoQueue=[];closeCalendar();try{const data=await call('calendar_preview',{id:r.id,kind:r.kind||'official',date:day.value});displayCalendar(data);if(data.status==='ready'&&data.confirmation){const b=node('button','Confirmer l’ajout à Cookidoo');b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{const result=await call('calendar_confirm',{confirmation:data.confirmation});displayCalendar(result)}catch(e){displayCalendar({title:data.title,date:data.date,status:'uncertain'});status.textContent=e.message}finally{busy=false;void drainPhotos()}};calendarPanel.append(b)}}catch(e){calendarPanel.hidden=false;calendarPanel.append(node('p','Aperçu impossible : '+e.message+'. Aucun ajout effectué.'))}finally{busy=false;void drainPhotos()}}
+day.addEventListener('change',closeCalendar);
 function safeMedia(v){try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password&&['tmecosys.com','cookidoo.ca','cookidoo.com'].some(d=>u.hostname===d||u.hostname.endsWith('.'+d))?u.href:null}catch{return null}}
 function safeRecipe(v){try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password&&u.hostname==='cookidoo.ca'?u.href:null}catch{return null}}
 function setPhoto(a,value,name){const src=safeMedia(value);if(!src||a.querySelector('img'))return;const p=a.querySelector('.placeholder');if(!p)return;const img=node('img');img.alt=name;img.loading='lazy';img.referrerPolicy='no-referrer';img.onerror=()=>{img.replaceWith(placeholder())};img.src=src;p.replaceWith(img)}
@@ -341,7 +467,7 @@ else if(action==='selection'){const rows=[...selected.values()];status.textConte
 else if(action==='created'){const q=norm(document.querySelector('#filter').value);const items=d.items.filter(r=>norm(r.name||r.title).includes(q));status.textContent=items.length+' créations · données du démarrage · filtre titre seulement';const g=node('div');g.className='cards';for(const r of items){if(typeof r.id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(r.id)){const a=card({id:r.id,kind:'created',name:r.name||r.title||'Recette personnelle',minutes:Number.isFinite(r.total_time)?r.total_time/60:null,image:safeMedia(r.thumbnail)||safeMedia(r.image),url:safeRecipe(r.url)});a.append(node('small','Création personnelle'));g.append(a)}else{const a=node('article');a.append(node('h3',r.name||r.title||'Recette personnelle'),node('p','Identifiant indisponible'),raw(r));g.append(a)}}out.append(g)}
 else{status.textContent=d.items.length===0?'Aucune entrée retournée':'Lecture réussie';out.append(raw(d.items));out.lastChild.open=true}
 if(!out.children.length)out.append(node('p','Aucun résultat avec ces filtres.'))}
-async function show(action,args={}){if(busy){status.textContent='Une opération est en cours. Réessayer après sa fin.';return}busy=true;viewEpoch++;photoQueue=[];if(action==='search'){clearFilters();out.replaceChildren();current=null}document.querySelector('#searchBtn').disabled=true;status.textContent='Lecture Cookidoo…';try{let data;if(action==='selection')data={};else if(['collections','managed','created'].includes(action)&&cache.has(action))data=cache.get(action);else{data=await call(action,args);if(['collections','managed','created'].includes(action))cache.set(action,data)}current={action,data};document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.action===action));render()}catch(e){status.textContent=e.message}finally{busy=false;document.querySelector('#searchBtn').disabled=false;void drainPhotos()}}
+async function show(action,args={}){if(busy){status.textContent='Une opération est en cours. Réessayer après sa fin.';return}busy=true;closeCalendar();viewEpoch++;photoQueue=[];if(action==='search'){clearFilters();out.replaceChildren();current=null}document.querySelector('#searchBtn').disabled=true;status.textContent='Lecture Cookidoo…';try{let data;if(action==='selection')data={};else if(['collections','managed','created'].includes(action)&&cache.has(action))data=cache.get(action);else{data=await call(action,args);if(['collections','managed','created'].includes(action))cache.set(action,data)}current={action,data};document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.action===action));render()}catch(e){status.textContent=e.message}finally{busy=false;document.querySelector('#searchBtn').disabled=false;void drainPhotos()}}
 document.querySelector('#resetSearch').onclick=resetSearch;
 document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>show(b.dataset.action,{date:day.value}));document.querySelector('#search').onsubmit=e=>{e.preventDefault();show('search',{q:document.querySelector('#q').value})};
 for(const id of ['filter','duration','sort'])document.querySelector('#'+id).addEventListener(id==='filter'?'input':'change',render);
@@ -379,7 +505,7 @@ def handler(bridge):
                 if not isinstance(args,dict):
                     raise ValueError("Format invalide")
                 action=self.path.removeprefix("/api/")
-                if action not in ("collections","managed","created","week","search","details"):
+                if action not in ("collections","managed","created","week","search","details","calendar_preview","calendar_confirm"):
                     raise ValueError("Action inconnue")
                 print(f"[API] {action} : début", flush=True)
                 result=bridge.run(bridge.query(action,args))
@@ -391,7 +517,7 @@ def handler(bridge):
     return Handler
 
 def main():
-    print("Cookidoo Bridge 0.6.3.4", flush=True)
+    print("Cookidoo Bridge 0.6.4", flush=True)
     print("Fichier :", __file__, flush=True)
     bridge=Bridge()
     try:
