@@ -2,7 +2,7 @@ import asyncio
 import datetime as dt
 import unittest
 from unittest.mock import AsyncMock
-from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount, created_details, media, Bridge, calendar_snapshot
+from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount, created_details, media, Bridge, calendar_snapshot, sunday_of
 
 class TestBridge(unittest.IsolatedAsyncioTestCase):
     async def test_pagination(self):
@@ -146,3 +146,29 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
     def test_german_units(self):
         self.assertEqual(parse_amount("1 TL"),(1,None,"tsp"))
         self.assertEqual(parse_amount("2 EL"),(2,None,"tbsp"))
+
+    def test_nutrition_preserves_source_basis(self):
+        groups=[{"unit":"portion","quantity":1,"nutrients":[{"name":"energy","value":500,"unit":"kcal"}]}]
+        r=recipe_details({"name":"Test","ingredients":[],"nutrition_groups":groups},"r1")
+        self.assertEqual(r["nutrition"],{"source":"cookidoo","groups":groups})
+        self.assertIsNone(recipe_details({"ingredients":[]},"r1")["nutrition"])
+    def test_sunday_anchor(self):
+        self.assertEqual(sunday_of(dt.date(2026,12,8)),dt.date(2026,12,6))
+        self.assertEqual(sunday_of(dt.date(2026,12,6)),dt.date(2026,12,6))
+    async def test_week_cross_boundary(self):
+        sunday=dt.date(2026,12,6)
+        def make(day,recipes=None):
+            return {"id":day.isoformat(),"recipes":recipes or [],"customer_recipe_ids":[]}
+        a=[make(sunday,[{"id":"r1","name":"Test"}])]
+        b=[make(sunday+dt.timedelta(days=i)) for i in range(1,7)]
+        bridge=self.calendar_bridge([a,b])
+        result=await bridge.calendar_week(sunday+dt.timedelta(days=2))
+        self.assertTrue(result["complete"])
+        self.assertEqual(len(result["days"]),7)
+        self.assertEqual(result["days"][0]["entries"][0]["id"],"r1")
+        self.assertEqual(result["end"],"2026-12-12")
+    async def test_week_unknown_not_empty(self):
+        bridge=self.calendar_bridge([[],[]])
+        result=await bridge.calendar_week(dt.date(2026,12,8))
+        self.assertFalse(result["complete"])
+        self.assertTrue(all(not x["known"] for x in result["days"]))
