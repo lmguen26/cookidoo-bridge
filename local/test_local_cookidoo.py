@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 from unittest.mock import AsyncMock
-from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount, created_details, media
+from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount, created_details, media, Bridge
 
 class TestBridge(unittest.IsolatedAsyncioTestCase):
     async def test_pagination(self):
@@ -71,3 +71,18 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
     def test_culinary_extensions(self):
         self.assertEqual(parse_amount("2 sprigs"),(2,None,"sprig"))
         self.assertEqual(parse_amount("1 litre"),(1,None,"l"))
+
+    async def test_detail_cache_and_search_independence(self):
+        bridge=Bridge.__new__(Bridge)
+        bridge.lock=asyncio.Lock()
+        bridge.initial={}
+        bridge.detail_cache={}
+        bridge.api=AsyncMock()
+        bridge.api.get_recipe_details.return_value={"name":"Test","thumbnail":"https://assets.tmecosys.com/example","ingredients":[]}
+        bridge.api.search_recipes.return_value={"results":[{"id":"r2","name":"Deuxième"}]}
+        first=await bridge.query("details",{"id":"r1"})
+        await bridge.query("details",{"id":"r1"})
+        bridge.api.get_recipe_details.assert_awaited_once()
+        self.assertEqual(first["recipe"]["image"],"https://assets.tmecosys.com/example")
+        result=await bridge.query("search",{"q":"deuxieme"})
+        self.assertEqual(result["recipes"][0]["id"],"r2")
