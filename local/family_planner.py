@@ -319,12 +319,17 @@ def select_scenario(path, start, days, mode, expected_revision):
         if revision(meals) != expected_revision:
             raise ValueError("Scénario périmé")
         migrate(c, 5, CHOICE_SCHEMA)
+        from family_calendar import touch, read_day
         for meal in meals:
+            current=read_day(c,meal["date"])
+            # A saved locked meal retains its entire composition across scenario changes.
+            if current["locked"] and current["main"] and not current["lock_conflict"]:continue
             main, side = meal["main"] or {}, meal["side"] or {}
             c.execute("""INSERT INTO bridge_selected_meal VALUES(?,?,?,?,?,?)
                 ON CONFLICT(day) DO UPDATE SET mode=excluded.mode, main_kind=excluded.main_kind,
                 main_id=excluded.main_id, side_kind=excluded.side_kind, side_id=excluded.side_id""",
                       (meal["date"], mode, main.get("kind"), main.get("id"), side.get("kind"), side.get("id")))
+            touch(c,meal["date"],"scenario")
     return {"mode": mode, "days": days}
 
 

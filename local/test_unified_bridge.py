@@ -36,7 +36,7 @@ class UnifiedTests(unittest.TestCase):
         if data is not None:headers["Content-Type"]="application/json"
         with urlopen(Request(self.url+path,data=None if data is None else json.dumps(data).encode(),headers=headers)) as r:return r.read()
     def test_navigation_and_selected_read_only(self):
-        self.assertIn(b"V0.6.6.1",self.fetch("/"))
+        self.assertIn(b"V0.6.6.2",self.fetch("/"))
         page=self.fetch("/explorer")
         self.assertIn(b"Importer le plan SQLite",page)
         self.assertIn(b"async function importSelected",page)
