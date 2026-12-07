@@ -241,9 +241,35 @@ def calendar_snapshot(data, day):
         result.setdefault(("created",rid),{"kind":"created","id":rid,"title":rid})
     return result
 
+def calendar_window(data, anchor):
+    """Normalize a successful rolling seven-day response, including omitted empty days.
+
+    The SDK's my-week-from-date returns myDays; omitted empty days are documented
+    by the Cookidoo MCP integration. Reject unknown rows, duplicates and dates
+    outside the requested window rather than mistaking them for free days.
+    """
+    data=plain(data)
+    if not isinstance(data,list):
+        raise ValueError("Format de calendrier inconnu")
+    end=anchor+dt.timedelta(days=6)
+    result={}
+    for row in data:
+        if not isinstance(row,dict) or not isinstance(row.get("id"),str):
+            raise ValueError("Entrée de calendrier inconnue")
+        try:
+            day=dt.date.fromisoformat(row["id"])
+        except ValueError:
+            raise ValueError("Date de calendrier invalide") from None
+        if day.isoformat()!=row["id"] or not anchor<=day<=end:
+            raise ValueError("Date hors de la période demandée")
+        if day in result:
+            raise ValueError("Date absente ou ambiguë dans le calendrier")
+        result[day]=calendar_snapshot([row],day)
+    return {anchor+dt.timedelta(days=i):result.get(anchor+dt.timedelta(days=i),{}) for i in range(7)}
+
 def calendar_diagnostic(error):
     # Only explicitly authored validation messages may reach the browser.
-    allowed={"Format de calendrier inconnu","Date absente ou ambiguë dans le calendrier","Liste de recettes incomplète","Entrée de calendrier inconnue","Identifiant de calendrier inconnu","Identifiant de création inconnu"}
+    allowed={"Format de calendrier inconnu","Date absente ou ambiguë dans le calendrier","Liste de recettes incomplète","Entrée de calendrier inconnue","Identifiant de calendrier inconnu","Identifiant de création inconnu","Date de calendrier invalide","Date hors de la période demandée"}
     if isinstance(error,ValueError) and str(error) in allowed:
         return str(error)
     return diagnostic(error)
@@ -287,7 +313,7 @@ class Bridge:
         await self.api.login()
     async def calendar_read(self,day):
         data=await self.api.get_recipes_in_calendar_week(day)
-        rows=calendar_snapshot(data,day)
+        rows=calendar_window(data,day)[day]
         for key,row in rows.items():
             if key[0]=="created":
                 record=next((r for r in self.initial.get("created",[]) if isinstance(r,dict) and r.get("id")==key[1]),None)
@@ -298,27 +324,18 @@ class Bridge:
     async def calendar_week(self,day):
         start=sunday_of(day)
         end=start+dt.timedelta(days=6)
-        batches=[]
-        # Sunday and Saturday may belong to two distinct SDK weeks.
-        for anchor in (start,end):
-            try:
-                batches.append(plain(await self.api.get_recipes_in_calendar_week(anchor)))
-            except Exception as error:
-                print("  Lecture semaine : "+diagnostic(error),flush=True)
+        try:
+            window=calendar_window(await self.api.get_recipes_in_calendar_week(start),start)
+            reason=None
+        except Exception as error:
+            window={}
+            reason=calendar_diagnostic(error)
+            print("  Lecture semaine : "+reason,flush=True)
         days=[]
         for offset in range(7):
             date=start+dt.timedelta(days=offset)
-            snapshots=[]
-            reasons=[]
-            for batch in batches:
-                try:
-                    snapshots.append(calendar_snapshot(batch,date))
-                except ValueError as error:
-                    reasons.append(calendar_diagnostic(error))
-                    continue
-            # Never treat an absent or contradictory date as an empty day.
-            known=bool(snapshots) and all(set(r)==set(snapshots[0]) for r in snapshots)
-            rows=snapshots[0] if known else {}
+            known=date in window
+            rows=window.get(date,{})
             entries=[]
             for key,row in rows.items():
                 kind,rid=key
@@ -332,7 +349,7 @@ class Bridge:
                     entry["title"]=record.get("name") or record.get("title") or entry["title"]
                     entry.update(media(record))
                 entries.append(entry)
-            days.append({"date":date.isoformat(),"known":known,"entries":entries,"reason":None if known else ("Lectures contradictoires" if snapshots else "; ".join(dict.fromkeys(reasons)) or "Aucune réponse calendrier")})
+            days.append({"date":date.isoformat(),"known":known,"entries":entries,"reason":None if known else reason})
         return {"start":start.isoformat(),"end":end.isoformat(),"days":days,"complete":all(d["known"] for d in days)}
 
     async def calendar_preview(self,args):
@@ -482,12 +499,12 @@ class Bridge:
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.thread.join(timeout=3)
 
-PAGE = """<!doctype html><html lang="fr-CA"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cookidoo Bridge 0.6.4.2.2</title>
+PAGE = """<!doctype html><html lang="fr-CA"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cookidoo Bridge 0.6.4.2.3</title>
 <style>
 .log-verified,.log-already_present{color:#17613b}.log-blocked,.log-uncertain{color:#955311}#journalRows{max-height:290px;overflow:auto;font-size:13px}#journalRows p{margin:5px 0}.recipe-tray{background:#e8eee7;border-radius:12px;padding:12px;margin:12px 0}.draft-entry{background:#edf4ec;border:1px dashed #739982;border-radius:8px;padding:8px;margin:10px 0}.draft-entry button,.assign-day{width:100%;margin:4px 0}.week-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin:14px 0;align-items:stretch}.week-grid .week-day{margin:0;min-height:230px;padding:10px;overflow-wrap:anywhere}.week-day h3{font-size:15px}.week-day.today{border:2px solid #34765b}.week-day select{font-size:12px;padding:7px}.week-day button{font-size:12px;padding:7px}.week-day .week-entry img{width:100%;height:80px;margin:0 0 5px}@media(max-width:850px){.week-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:450px){.week-grid{grid-template-columns:1fr}.week-grid .week-day{min-height:0}}.week-day{margin:12px 0}.week-day select{width:100%;margin:8px 0}.week-entry{padding:8px 0}.week-entry img{width:70px;height:70px;vertical-align:middle;margin-right:10px}.nutrition-group{border-bottom:1px solid #dce4db;padding:5px}.nutrition-group p{margin:3px 0}.ingredients{padding-left:20px}.ingredients li{margin:7px 0}.review{color:#805a20}.exportbar{background:white;padding:14px;border-radius:12px;margin:10px 0}
 *{box-sizing:border-box}body{font:16px system-ui;background:#f5f4ee;color:#22392e;max-width:1100px;margin:auto;padding:20px}h1{margin:0;color:#17483d;font-size:28px}p{line-height:1.5}small{color:#63726a}button,input,select{font:inherit;padding:11px;border:1px solid #bacbc1;border-radius:10px;background:white;color:inherit}button{cursor:pointer;font-weight:600}button:disabled{opacity:.5;cursor:wait}button:hover,button.active{background:#17483d;color:white}nav,.toolbar,.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}nav{margin:22px 0}.toolbar{padding:14px;background:#e8eee7;border-radius:12px;margin:12px 0}.toolbar input{flex:1;min-width:180px}#q{width:min(100%,420px)}#status{min-height:24px}article{background:white;border:1px solid #dce4db;border-radius:14px;overflow:hidden;padding:14px}article img{width:100%;height:145px;object-fit:cover;border-radius:8px}article h3{font-size:17px;margin:8px 0}article p{font-size:14px;margin:7px 0}article .actions{margin-top:10px}article button,article a{font-size:13px}article a{color:#17483d}details{background:#fff;border-radius:10px;padding:12px;margin:8px 0}summary{cursor:pointer;font-weight:600}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}input{max-width:100%}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:12px;margin:12px 0}.placeholder{height:90px;background:#edf1e9;display:grid;place-items:center;color:#526b58;font-size:13px;border-radius:8px}.selected{border:2px solid #34765b}.pill{font-size:12px;color:#526b58}.notice{color:#526b58;font-size:13px}@media(max-width:500px){body{padding:12px}.cards{grid-template-columns:1fr}button{padding:10px}}
 </style>
-<header><h1>Cookidoo Bridge</h1><small>V0.6.4.2.2 · session locale · ajout au calendrier sur confirmation</small></header>
+<header><h1>Cookidoo Bridge</h1><small>V0.6.4.2.3 · session locale · ajout au calendrier sur confirmation</small></header>
 <nav id="nav"><button data-action="collections">Mes collections</button><button data-action="managed">Collections Cookidoo</button><button data-action="created">Mes créations</button><button data-action="week">Ma semaine</button><button data-action="selection" id="selectionBtn">Sélection (0)</button></nav>
 <form id="search"><div class="actions"><input id="q" placeholder="Poulet, saumon, lentilles…" required maxlength="120"><button id="searchBtn">Rechercher sur Cookidoo</button><button type="button" id="resetSearch">Réinitialiser la recherche</button></div></form>
 <div class="toolbar"><input id="filter" placeholder="Filtrer les résultats affichés" aria-label="Filtre local"><select id="duration" aria-label="Durée maximale"><option value="">Toutes les durées</option><option value="30">30 min ou moins</option><option value="45">45 min ou moins</option><option value="60">60 min ou moins</option></select><select id="sort" aria-label="Tri"><option value="original">Ordre d'origine</option><option value="name">Titre A–Z</option><option value="time">Durée croissante</option></select></div>
@@ -612,7 +629,7 @@ def handler(bridge):
     return Handler
 
 def main():
-    print("Cookidoo Bridge 0.6.4.2.2", flush=True)
+    print("Cookidoo Bridge 0.6.4.2.3", flush=True)
     print("Fichier :", __file__, flush=True)
     print(f"Adresse de cette version : http://{HOST}:{PORT}/", flush=True)
     bridge=Bridge()
