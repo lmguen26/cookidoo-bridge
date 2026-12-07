@@ -15,6 +15,7 @@ from cookidoo_api.types import CookidooConfig, CookidooLocalizationConfig
 from local_cookidoo import plain, recipe_rows, recipe_details, created_details, calendar_window, diagnostic
 from history_readonly import HistoryReader
 import family_memory
+import family_analytics
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
 ID_OFFICIAL = re.compile(r"r[0-9]{1,20}")
@@ -130,7 +131,7 @@ class Reader:
             return await self.history_reader.interactions(recipe_id,include_note)
 
 def capability_report():
-    return {"version":"0.6.5.2.1","transport":"stdio","mode":"read_only","locale":"fr-CA",
+    return {"version":"0.6.5.3.1","transport":"stdio","mode":"read_only","locale":"fr-CA",
             "cooked_history":"experimental_live_probe_required","personal_ratings":"experimental_live_probe_required","personal_notes":"experimental_opt_in_live_probe_required",
             "nutrition":"raw_source_groups_basis_unverified","calendar":"planned_not_consumed",
             "scenario_generation":"not_implemented","sqlite":"local_memory_opt_in_read_only_mcp",
@@ -223,6 +224,16 @@ def build_server(reader=None):
         path=os.environ.get("COOKIDOO_MEMORY_DB")
         if not path:return {"status":"not_configured"}
         try:return family_memory.context(path,start_date,end_date,limit)
+        except Exception as exc:return {"status":"unavailable","error_type":type(exc).__name__}
+    @server.tool(annotations=READ_ONLY)
+    def get_family_analytics(start_date: str|None=None,end_date: str|None=None,limit: int=50) -> dict:
+        """Local aggregated calendar analytics; exclusions applied. No consumption inference or remote reads."""
+        path=os.environ.get("COOKIDOO_MEMORY_DB")
+        if not path:return {"status":"not_configured"}
+        try:
+            result=family_analytics.analyze(path,start_date,end_date,limit)
+            result.pop("heatmap",None)
+            return result
         except Exception as exc:return {"status":"unavailable","error_type":type(exc).__name__}
     return server
 
