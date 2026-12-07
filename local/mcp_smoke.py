@@ -15,7 +15,7 @@ async def main():
             await session.initialize()
             tools=await session.list_tools()
             names=sorted(t.name for t in tools.tools)
-            assert names==sorted(["capabilities","search_recipes","list_collections","list_created_recipes","get_recipe_details","get_planned_calendar","get_cooking_history","get_recipe_interactions","get_family_memory_summary","get_family_memory_context"]),names
+            assert names==sorted(["capabilities","search_recipes","list_collections","list_created_recipes","get_recipe_details","get_planned_calendar","get_cooking_history","get_recipe_interactions","get_family_memory_summary","get_family_memory_context","get_family_analytics"]),names
             result=await session.call_tool("capabilities",{})
             assert not result.isError
             print("MCP tools:",", ".join(names))
