@@ -130,7 +130,7 @@ class Reader:
             return await self.history_reader.interactions(recipe_id,include_note)
 
 def capability_report():
-    return {"version":"0.6.5.2","transport":"stdio","mode":"read_only","locale":"fr-CA",
+    return {"version":"0.6.5.2.1","transport":"stdio","mode":"read_only","locale":"fr-CA",
             "cooked_history":"experimental_live_probe_required","personal_ratings":"experimental_live_probe_required","personal_notes":"experimental_opt_in_live_probe_required",
             "nutrition":"raw_source_groups_basis_unverified","calendar":"planned_not_consumed",
             "scenario_generation":"not_implemented","sqlite":"local_memory_opt_in_read_only_mcp",
