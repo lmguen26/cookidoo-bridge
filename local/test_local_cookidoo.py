@@ -2,7 +2,7 @@ import asyncio
 import datetime as dt
 import unittest
 from unittest.mock import AsyncMock
-from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount, created_details, media, Bridge, calendar_snapshot, sunday_of
+from local_cookidoo import pages, recipe_rows, ingredient_amount, recipe_details, parse_amount, created_details, media, Bridge, calendar_snapshot, sunday_of, calendar_window
 
 class TestBridge(unittest.IsolatedAsyncioTestCase):
     async def test_pagination(self):
@@ -137,12 +137,12 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await b.query("calendar_preview",args))["status"],"uncertain")
         b.api.add_recipes_to_calendar.assert_awaited_once()
     async def test_calendar_duplicate_and_bad_shape(self):
-        b=self.calendar_bridge([self.day_rows(custom=["LOCAL_TEST"]),[]])
+        b=self.calendar_bridge([self.day_rows(custom=["LOCAL_TEST"]),[{"id":"invalid","recipes":[],"customer_recipe_ids":[]} ]])
         args={"date":dt.date.today().isoformat(),"id":"LOCAL_TEST","kind":"created"}
         self.assertEqual((await b.query("calendar_preview",args))["status"],"already_present")
         blocked=await b.query("calendar_preview",args)
         self.assertEqual(blocked["status"],"blocked")
-        self.assertIn("Date absente",blocked["reason"])
+        self.assertIn("Date de calendrier invalide",blocked["reason"])
         b.api.add_custom_recipes_to_calendar.assert_not_awaited()
     def test_german_units(self):
         self.assertEqual(parse_amount("1 TL"),(1,None,"tsp"))
@@ -162,14 +162,14 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
             return {"id":day.isoformat(),"recipes":recipes or [],"customer_recipe_ids":[]}
         a=[make(sunday,[{"id":"r1","name":"Test"}])]
         b=[make(sunday+dt.timedelta(days=i)) for i in range(1,7)]
-        bridge=self.calendar_bridge([a,b])
+        bridge=self.calendar_bridge([a+b])
         result=await bridge.calendar_week(sunday+dt.timedelta(days=2))
         self.assertTrue(result["complete"])
         self.assertEqual(len(result["days"]),7)
         self.assertEqual(result["days"][0]["entries"][0]["id"],"r1")
         self.assertEqual(result["end"],"2026-12-12")
     async def test_week_unknown_not_empty(self):
-        bridge=self.calendar_bridge([[],[]])
+        bridge=self.calendar_bridge([TimeoutError()])
         result=await bridge.calendar_week(dt.date(2026,12,8))
         self.assertFalse(result["complete"])
         self.assertTrue(all(not x["known"] for x in result["days"]))
@@ -186,3 +186,33 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
         r=await b.query("calendar_confirm",{"confirmation":p["confirmation"]})
         self.assertEqual(r["status"],"blocked")
         b.api.add_recipes_to_calendar.assert_not_awaited()
+
+    async def test_omitted_day_can_be_added(self):
+        b=self.calendar_bridge([[],[],self.day_rows([{"id":"r1","name":"Test"}])])
+        p=await b.query("calendar_preview",{"date":dt.date.today().isoformat(),"id":"r1","kind":"official"})
+        self.assertEqual(p["status"],"ready")
+        b.api.add_recipes_to_calendar.assert_not_awaited()
+        r=await b.query("calendar_confirm",{"confirmation":p["confirmation"]})
+        self.assertEqual(r["status"],"verified")
+        b.api.add_recipes_to_calendar.assert_awaited_once_with(dt.date.today(),["r1"])
+    async def test_empty_week_is_known(self):
+        b=self.calendar_bridge([[]])
+        day=dt.date(2026,12,8)
+        result=await b.calendar_week(day)
+        self.assertTrue(result["complete"])
+        self.assertEqual(len(result["days"]),7)
+        self.assertTrue(all(d["known"] and not d["entries"] for d in result["days"]))
+        b.api.get_recipes_in_calendar_week.assert_awaited_once_with(dt.date(2026,12,6))
+    def test_window_rejects_invalid_duplicate_outside(self):
+        anchor=dt.date(2026,12,6)
+        row={"id":"2026-12-06","recipes":[],"customer_recipe_ids":[]}
+        for data in [None,{},[row,row],[{**row,"id":"2026-12-05"}],[{"id":"2026-12-06"}]]:
+            with self.assertRaises(ValueError):
+                calendar_window(data,anchor)
+    def test_sparse_window_preserves_existing(self):
+        anchor=dt.date(2026,12,6)
+        rows=calendar_window([{"id":"2026-12-09","recipes":[{"id":"r1","name":"Test"}],"customer_recipe_ids":["LOCAL_TEST"]}],anchor)
+        self.assertEqual(len(rows),7)
+        self.assertEqual(rows[anchor],{})
+        self.assertIn(("official","r1"),rows[anchor+dt.timedelta(days=3)])
+        self.assertIn(("created","LOCAL_TEST"),rows[anchor+dt.timedelta(days=3)])
