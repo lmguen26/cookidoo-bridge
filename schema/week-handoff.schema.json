@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cookidoo weekly handoff",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "week_start",
+    "timezone",
+    "generated_at",
+    "confirmed",
+    "meals"
+  ],
+  "properties": {
+    "version": {
+      "const": "1.0"
+    },
+    "week_start": {
+      "type": "string",
+      "format": "date"
+    },
+    "timezone": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "confirmed": {
+      "type": "boolean"
+    },
+    "meals": {
+      "type": "array",
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "slot",
+          "title",
+          "portions",
+          "recipe_ref"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "slot": {
+            "const": "dinner"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "portions": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "recipe_ref": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "slug",
+              "cookidoo_id",
+              "cookidoo_url"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "official",
+                  "created",
+                  "bridge",
+                  "local",
+                  "manual"
+                ]
+              },
+              "slug": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+              },
+              "cookidoo_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "cookidoo_url": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uri"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
