@@ -1,0 +1,222 @@
+"""Single loopback server for the existing Cookidoo UI and local family planner.
+
+No remote write on startup, navigation, or import from SQLite. The legacy
+calendar preview/confirmation remains the only remote mutation path.
+"""
+import argparse
+import datetime as dt
+import getpass
+import json
+import secrets
+import threading
+import urllib.parse
+import webbrowser
+from pathlib import Path
+from http.server import ThreadingHTTPServer
+
+import local_cookidoo as legacy
+import analytics_dashboard as analytics
+import family_memory as mem
+import family_analytics as ana
+
+HOST="127.0.0.1"
+PORT=8766
+
+def selected_refs(path,start,end):
+    start,end=mem.day_value(start),mem.day_value(end)
+    if not 0 <= (dt.date.fromisoformat(end)-dt.date.fromisoformat(start)).days <= 90:
+        raise ValueError("Horizon invalide")
+    with mem.connection(path,True) as c:
+        mem.assert_schema(c)
+        c.execute("BEGIN")
+        if not ana.exists(c,"bridge_selected_meal"):return []
+        rows=c.execute("""SELECT p.day,p.mode,p.main_kind,p.main_id,m.title AS main_title,
+                p.side_kind,p.side_id,s.title AS side_title
+                FROM bridge_selected_meal p
+                LEFT JOIN recipe m ON m.kind=p.main_kind AND m.id=p.main_id
+                LEFT JOIN recipe s ON s.kind=p.side_kind AND s.id=p.side_id
+                WHERE p.day BETWEEN ? AND ? ORDER BY p.day""",(start,end))
+        return [dict(r) for r in rows]
+
+class LocalConnection:
+    """One lazy Cookidoo login per server; offline analytics remain usable."""
+    def __init__(self,bridge=None):
+        self.bridge=bridge
+        self.guard=threading.Lock()
+        self.connected=bridge is not None
+    def connect(self,email,password):
+        with self.guard:
+            if self.connected:return
+            bridge=legacy.Bridge()
+            try:
+                bridge.run(bridge.connect(email,password))
+                bridge.run(bridge.probe())
+            except BaseException:
+                bridge.close()
+                raise
+            self.bridge=bridge
+            self.connected=True
+    def run(self,action,args):
+        with self.guard:
+            if not self.connected:raise RuntimeError("Connexion Cookidoo requise")
+            return self.bridge.run(self.bridge.query(action,args))
+    def close(self):
+        with self.guard:
+            if self.bridge:self.bridge.close()
+            self.bridge=None
+            self.connected=False
+
+NAV="""<nav aria-label="Navigation principale" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0">
+<a href="/">Accueil · Scénarios et analytique</a>
+<a href="/explorer">Explorer · Collections · Calendrier</a>
+</nav>"""
+CONNECT="""<section style="margin:12px 0;padding:12px;border:1px solid #bacbc1;border-radius:8px">
+<h2>Connexion Cookidoo</h2><p id="connection-state" role="status"></p>
+<form id="connection-form" hidden>
+<label>Courriel <input type="email" id="connection-email" autocomplete="username" required></label>
+<label>Mot de passe <input type="password" id="connection-password" autocomplete="current-password" required></label>
+<button>Connecter</button></form>
+<p>Identifiants transmis uniquement au serveur sur cet ordinateur. Aucun stockage du mot de passe.</p></section>"""
+CONNECT_JS="""
+async function connectionStatus(){
+ const state=document.querySelector('#connection-state'),form=document.querySelector('#connection-form');
+ try{const r=await fetch('/connection',{headers:{'X-Local-Token':token}});
+ if(!r.ok)throw Error('Connexion indisponible');
+ const d=await r.json();state.textContent=d.connected?'Cookidoo connecté':'Mode hors ligne — analytique disponible';form.hidden=d.connected;
+ }catch(e){state.textContent=e.message}
+}
+document.querySelector('#connection-form').onsubmit=async e=>{
+ e.preventDefault();const form=e.currentTarget,button=form.querySelector('button');button.disabled=true;
+ const field=document.querySelector('#connection-password');
+ try{const response=await fetch('/connect',{method:'POST',headers:{'X-Local-Token':token,'Content-Type':'application/json'},
+ body:JSON.stringify({email:document.querySelector('#connection-email').value,password:field.value})});
+ field.value='';if(!response.ok)throw Error('Connexion Cookidoo refusée');
+ location.reload();
+ }catch(e){field.value='';document.querySelector('#connection-state').textContent=e.message;button.disabled=false}
+};
+void connectionStatus();
+"""
+# Import is deliberately explicit, main only, never overwrites a draft.
+# Side recipes remain visible, as the stable remote write path only supports a free date.
+IMPORT_JS="""
+async function importSelected(start,end){
+ if(busy||batchRunning)return;
+ busy=true;closeCalendar();calendarPanel.hidden=false;
+ calendarPanel.append(node('h3','Plan SQLite enregistré'),node('p','Importer les plats principaux dans le brouillon du navigateur. Aucun envoi Cookidoo. Les accompagnements sont affichés mais non importés.'));
+ try{
+ const response=await fetch('/selected-refs?'+new URLSearchParams({start,end}),{headers:{'X-Local-Token':token}});
+ if(!response.ok)throw Error('Lecture du plan impossible');
+ const rows=await response.json();const list=node('ul'),pending=[];
+ const today=isoLocal(new Date()),limit=shiftDate(today,90);
+ for(const x of rows){
+  const r=cleanRecipe({id:x.main_id,kind:x.main_kind,name:x.main_title});
+  const existing=weekDraft.has(x.day)||weekLocks.has(x.day);
+  const eligible=r&&!existing&&x.day>=today&&x.day<=limit;
+  list.append(node('li',x.day+' · '+(x.main_title||'Sans plat')+(x.side_title?' + '+x.side_title+' (complément non importé)':'')+' · '+(eligible?'À importer':existing?'Brouillon conservé':'Non importable')));
+  if(eligible)pending.push({date:x.day,recipe:r});
+ }
+ calendarPanel.append(list);
+ const revision=planRevision;
+ const ok=node('button','Importer '+pending.length+' plat(s) dans le brouillon');
+ ok.disabled=!pending.length;
+ ok.onclick=()=>{
+  if(busy||batchRunning||planRevision!==revision){closeCalendar();return;}
+  for(const x of pending){if(weekDraft.has(x.date)||weekLocks.has(x.date))continue;weekDraft.set(x.date,x.recipe);selected.set(recipeKey(x.recipe),x.recipe)}
+  planRevision++;updateSelection();closeCalendar();render();status.textContent='Import local terminé — aucune écriture Cookidoo.';
+ };
+ const cancel=node('button','Annuler');cancel.onclick=closeCalendar;
+ calendarPanel.append(ok,cancel);
+ }catch(e){calendarPanel.append(node('p',e.message))}
+ finally{busy=false;calendarPanel.scrollIntoView({block:'nearest'});void drainPhotos()}
+}
+"""
+def page_explorer(token):
+    page=legacy.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token))
+    page=page.replace("V0.6.4.3 · session locale","V0.6.6.1 · Explorer")
+    page=page.replace("</header>","</header>"+NAV+CONNECT,1)
+    page=page.replace("nav.append(compareWeek,compareAll,syncWeek,syncAll);",
+        "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);nav.append(loadPlan,compareWeek,compareAll,syncWeek,syncAll);",1)
+    return page.replace("journalRender();\nvoid showWeek(isoLocal(new Date()));","journalRender();\n"+IMPORT_JS+CONNECT_JS+"void showWeek(isoLocal(new Date()));",1)
+
+def handler(path,connection,port,token):
+    base=analytics.handler(path,port,token=token)
+    origin=f"http://{HOST}:{port}"
+    actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare"}
+    class Handler(base):
+        def authorized(self):
+            supplied=self.headers.get("X-Local-Token","")
+            return self.allowed() and supplied.isascii() and secrets.compare_digest(supplied,token)
+        def html_page(self,page):
+            # Only these existing allowlisted Cookidoo image origins are enabled.
+            raw=page.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type","text/html; charset=utf-8")
+            self.send_header("Content-Length",str(len(raw)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' https://tmecosys.com https://*.tmecosys.com https://cookidoo.ca https://*.cookidoo.ca https://cookidoo.com https://*.cookidoo.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            self.send_header("Referrer-Policy","no-referrer");self.end_headers();self.wfile.write(raw)
+        def do_GET(self):
+            route=urllib.parse.urlsplit(self.path)
+            if route.path not in ("/","/explorer","/connection","/selected-refs"):
+                return super().do_GET()
+            if not self.allowed():
+                self.result({"error":"forbidden"},403);return
+            if route.path=="/":
+                page=analytics.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token)).replace("RIGHTS_PLACEHOLDER",json.dumps({"admin":True,"mobile":False}))
+                page=page.replace("V0.6.6 ·","V0.6.6.1 ·",1).replace("</header>","</header>"+NAV,1)
+                self.html_page(page);return
+            if route.path=="/explorer":
+                self.html_page(page_explorer(token));return
+            if not self.authorized():
+                self.result({"error":"forbidden"},403);return
+            if route.path=="/connection":
+                self.result({"connected":connection.connected});return
+            try:
+                q=urllib.parse.parse_qs(route.query)
+                self.result(selected_refs(path,q["start"][0],q["end"][0]))
+            except Exception:self.result({"error":"Période invalide"},400)
+        def do_POST(self):
+            if self.path!="/connect" and not self.path.startswith("/api/"):
+                return super().do_POST()
+            if not self.authorized():
+                self.result({"error":"forbidden"},403);return
+            try:
+                n=int(self.headers.get("Content-Length",0))
+                if not 0<n<=4096 or self.headers.get_content_type()!="application/json":raise ValueError()
+                args=json.loads(self.rfile.read(n))
+                if not isinstance(args,dict):raise ValueError()
+                if self.path=="/connect":
+                    email,password=args.get("email"),args.get("password")
+                    if not isinstance(email,str) or not 1<=len(email)<=320 or not isinstance(password,str) or not 1<=len(password)<=1024:raise ValueError()
+                    connection.connect(email,password)
+                    self.result({"connected":True});return
+                action=self.path.removeprefix("/api/")
+                if action not in actions:raise ValueError()
+                if not connection.connected:
+                    self.result({"error":"Connecter Cookidoo pour utiliser cette fonction."},409);return
+                self.result(connection.run(action,args))
+            except Exception as e:
+                self.result({"error":"Échec : "+legacy.diagnostic(e)},400)
+    return Handler
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--db",type=Path,default=mem.default_path())
+    p.add_argument("--no-browser",action="store_true")
+    p.add_argument("--login",action="store_true",help="Connexion préalable facultative dans le terminal")
+    a=p.parse_args()
+    mem.verify(a.db)
+    connection=LocalConnection()
+    token=secrets.token_urlsafe(32)
+    try:
+        if a.login:
+            connection.connect(input("Courriel Cookidoo : ").strip(),getpass.getpass("Mot de passe Cookidoo : "))
+        with ThreadingHTTPServer((HOST,PORT),handler(a.db,connection,PORT,token)) as server:
+            print(f"Cookidoo Bridge V0.6.6.1 : http://{HOST}:{PORT}/",flush=True)
+            if not a.no_browser:webbrowser.open(f"http://{HOST}:{PORT}/")
+            server.serve_forever()
+    except KeyboardInterrupt:pass
+    finally:connection.close()
+
+if __name__=="__main__":main()
