@@ -10,13 +10,13 @@ const {execFileSync}=require('node:child_process');
  let respond;
  const gate=new Promise(resolve=>respond=resolve);
  let calls=0;
- await page.route('http://127.0.0.1:8765/**',async route=>{
+ await page.route('http://127.0.0.1:8766/**',async route=>{
   if(route.request().method()==='GET')return route.fulfill({contentType:'text/html',body:html});
   calls++;
   if(calls===1)await gate;
   return route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:'Test API indisponible'})});
  });
- await page.goto('http://127.0.0.1:8765/');
+ await page.goto('http://127.0.0.1:8766/');
  await page.locator('.week-grid .week-day').last().waitFor();
  assert.equal(await page.locator('.week-day').count(),7);
  const dates=await page.locator('.week-day').evaluateAll(xs=>xs.map(x=>x.dataset.date));

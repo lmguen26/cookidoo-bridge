@@ -1,7 +1,7 @@
 name: Local Cookidoo qualification
 on:
   push:
-    branches: [feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064, feat/local-cookidoo-v0641, fix/local-cookidoo-v0641-week]
+    branches: [feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064, feat/local-cookidoo-v0641, fix/local-cookidoo-v0641-week, feat/local-cookidoo-v0642]
   pull_request:
     paths: ['local/**', '.github/workflows/local-cookidoo.yml']
 permissions:
@@ -25,3 +25,4 @@ jobs:
       - run: npm install --no-save playwright
       - run: npx playwright install --with-deps chromium
       - run: node local/test_week_ui.cjs
+      - run: node local/test_draft_ui.cjs
