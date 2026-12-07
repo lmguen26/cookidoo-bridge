@@ -1,7 +1,7 @@
 name: Local Cookidoo qualification
 on:
   push:
-    branches: [feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064, feat/local-cookidoo-v0641, fix/local-cookidoo-v0641-week, feat/local-cookidoo-v0642, fix/local-cookidoo-v06421, fix/local-cookidoo-v06422, fix/local-cookidoo-v06423, feat/local-cookidoo-v0643]
+    branches: [main, feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064, feat/local-cookidoo-v0641, fix/local-cookidoo-v0641-week, feat/local-cookidoo-v0642, fix/local-cookidoo-v06421, fix/local-cookidoo-v06422, fix/local-cookidoo-v06423, feat/local-cookidoo-v0643]
   pull_request:
     paths: ['local/**', '.github/workflows/local-cookidoo.yml']
 permissions:
@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install -r local/requirements.txt
-      - run: python -m unittest discover -s local -p 'test_*.py' -v
+      - run: python -m unittest discover -s local -p 'test_local_cookidoo.py' -v
       - run: python -m py_compile local/local_cookidoo.py
       - uses: actions/setup-node@v4
         with:

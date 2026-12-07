@@ -1,0 +1,195 @@
+"""V0.6.5 experimental local MCP: read-only tools, no network listener."""
+import asyncio
+import datetime as dt
+import json
+import os
+import re
+import sys
+from contextlib import asynccontextmanager
+
+import aiohttp
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+from cookidoo_api import Cookidoo
+from cookidoo_api.types import CookidooConfig, CookidooLocalizationConfig
+from local_cookidoo import plain, recipe_rows, recipe_details, created_details, calendar_window, diagnostic
+
+READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
+ID_OFFICIAL = re.compile(r"r[0-9]{1,20}")
+ID_CREATED = re.compile(r"[A-Za-z0-9_-]{1,100}")
+
+def bounded_int(value, low, high):
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError("Limite invalide")
+    return value
+
+def date_value(value):
+    if not isinstance(value,str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",value):
+        raise ValueError("Date ISO requise")
+    return dt.date.fromisoformat(value)
+
+class Reader:
+    """Explicit allowlist of SDK reads. No arbitrary method invocation."""
+    def __init__(self, api):
+        self.api = api
+        self.lock = asyncio.Lock()
+
+    async def search(self, query, limit=10):
+        bounded_int(limit,1,20)
+        if not isinstance(query,str) or not 1<=len(query.strip())<=120:
+            raise ValueError("Recherche de 1 à 120 caractères requise")
+        async with self.lock:
+            rows=recipe_rows(await self.api.search_recipes(query.strip(),page_size=limit))
+        return {"recipes":rows[:limit],"complete":False,"scope":"single_search_page","locale":"fr-CA"}
+
+    async def collections(self, kind="personal", max_pages=5):
+        bounded_int(max_pages,1,10)
+        if kind not in ("personal","managed"):
+            raise ValueError("Type de collection inconnu")
+        method=self.api.get_custom_collections if kind=="personal" else self.api.get_managed_collections
+        items,seen=[],set()
+        complete=False
+        async with self.lock:
+            for page in range(max_pages):
+                data=plain(await (method() if page==0 else method(page=page)))
+                if not isinstance(data,list):
+                    raise ValueError("Format de collection inconnu")
+                if not data:
+                    complete=True
+                    break
+                fresh=[]
+                for c in data:
+                    if not isinstance(c,dict) or not isinstance(c.get("id"),str):
+                        raise ValueError("Collection non identifiable")
+                    if c["id"] not in seen:
+                        seen.add(c["id"])
+                        fresh.append({"id":c["id"],"name":c.get("name"),"recipes":recipe_rows(c)})
+                if not fresh:
+                    break
+                items.extend(fresh)
+                if page+1<max_pages:
+                    await asyncio.sleep(.35)
+        return {"kind":kind,"items":items,"complete":complete}
+
+    async def created(self):
+        async with self.lock:
+            data=plain(await self.api.list_custom_recipes())
+        if not isinstance(data,list):
+            raise ValueError("Format de créations inconnu")
+        return {"recipes":[{"id":r["id"],"title":r.get("name") or r.get("title") or r["id"],"kind":"created"} for r in data if isinstance(r,dict) and isinstance(r.get("id"),str) and ID_CREATED.fullmatch(r["id"])],"complete":False}
+
+    async def details(self, recipe_id, kind="official"):
+        if kind not in ("official","created") or not isinstance(recipe_id,str) or not (ID_OFFICIAL if kind=="official" else ID_CREATED).fullmatch(recipe_id):
+            raise ValueError("Identifiant invalide")
+        async with self.lock:
+            if kind=="official":
+                raw=plain(await self.api.get_recipe_details(recipe_id))
+                row=recipe_details(raw,recipe_id)
+                # Keep exact source timing fields. Do not infer units or nutrition basis.
+                row["timing_source"]={k:raw[k] for k in ("total_time","preparation_time","active_time") if k in raw}
+            else:
+                raw=plain(await self.api.get_custom_recipe(recipe_id))
+                row=created_details(raw,recipe_id)
+                row["timing_source"]={k:raw[k] for k in ("total_time","preparation_time","active_time") if k in raw}
+        return row
+
+    async def calendar(self,start_date,days=7):
+        start=date_value(start_date)
+        bounded_int(days,1,30)
+        today=dt.date.today()
+        if start<today-dt.timedelta(days=90) or start+dt.timedelta(days=days-1)>today+dt.timedelta(days=90):
+            raise ValueError("Période hors limite de qualification")
+        output=[]
+        async with self.lock:
+            for offset in range(0,days,7):
+                anchor=start+dt.timedelta(days=offset)
+                try:
+                    window=calendar_window(await self.api.get_recipes_in_calendar_week(anchor),anchor)
+                except Exception as exc:
+                    for i in range(min(7,days-offset)):
+                        output.append({"date":(anchor+dt.timedelta(days=i)).isoformat(),"known":False,"entries":[],"reason":diagnostic(exc)})
+                else:
+                    for i in range(min(7,days-offset)):
+                        date=anchor+dt.timedelta(days=i)
+                        output.append({"date":date.isoformat(),"known":True,"entries":list(window[date].values())})
+                if offset+7<days:
+                    await asyncio.sleep(.35)
+        return {"days":output,"complete":all(x["known"] for x in output),"semantics":"planned_calendar_only_not_cooked_history"}
+
+def capability_report():
+    return {"version":"0.6.5","transport":"stdio","mode":"read_only","locale":"fr-CA",
+            "cooked_history":"not_qualified","personal_ratings":"not_qualified","personal_notes":"not_qualified",
+            "nutrition":"raw_source_groups_basis_unverified","calendar":"planned_not_consumed",
+            "scenario_generation":"not_implemented","sqlite":"not_implemented",
+            "remote_access":"disabled"}
+
+def build_server(reader=None):
+    # Credentials are read only on first actual Cookidoo request; discovery works offline.
+    session=None
+    connect_lock=None
+    @asynccontextmanager
+    async def lifespan(_server):
+        nonlocal session,reader
+        try:
+            yield {}
+        finally:
+            if session is not None:
+                await session.close()
+                session=None
+                reader=None
+    server=FastMCP("Cookidoo Bridge read-only",lifespan=lifespan,instructions="Use source IDs and explicit uncertainty. Calendar entries are planned, not proof of cooking. Never infer portions or nutrition basis. No account writes are exposed.")
+    async def get_reader():
+        nonlocal reader,session,connect_lock
+        if connect_lock is None:
+            connect_lock=asyncio.Lock()
+        async with connect_lock:
+            if reader is not None:
+                return reader
+            email,password=os.environ.get("COOKIDOO_EMAIL"),os.environ.get("COOKIDOO_PASSWORD")
+            if not email or not password:
+                raise RuntimeError("Identifiants Cookidoo absents de l'environnement local")
+            session=aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30))
+            try:
+                cfg=CookidooConfig(email=email,password=password,localization=CookidooLocalizationConfig(country_code="ca",language="fr-CA",url="https://cookidoo.ca/foundation/fr-CA"))
+                api=Cookidoo(session,cfg=cfg)
+                await api.login()
+                reader=Reader(api)
+            except BaseException:
+                await session.close()
+                session=None
+                raise
+            return reader
+    async def safe(call):
+        try:
+            return await call(await get_reader())
+        except Exception as exc:
+            # Never propagate upstream messages, auth URLs or credentials into tool output.
+            return {"error":diagnostic(exc),"complete":False}
+    @server.tool(annotations=READ_ONLY)
+    def capabilities() -> dict:
+        """Report actual qualification status and limitations; no login required."""
+        return capability_report()
+    @server.tool(annotations=READ_ONLY)
+    async def search_recipes(query: str, limit: int=10) -> dict:
+        """Search one bounded page of the Canadian French catalogue."""
+        return await safe(lambda r:r.search(query,limit))
+    @server.tool(annotations=READ_ONLY)
+    async def list_collections(kind: str="personal", max_pages: int=5) -> dict:
+        """Read personal or managed collections; completeness explicitly reported."""
+        return await safe(lambda r:r.collections(kind,max_pages))
+    @server.tool(annotations=READ_ONLY)
+    async def list_created_recipes() -> dict:
+        """List locally visible personal recipe references, not cooking history."""
+        return await safe(lambda r:r.created())
+    @server.tool(annotations=READ_ONLY)
+    async def get_recipe_details(recipe_id: str, kind: str="official") -> dict:
+        """Read one recipe's ingredients and original nutrition/timing fields."""
+        return await safe(lambda r:r.details(recipe_id,kind))
+    @server.tool(annotations=READ_ONLY)
+    async def get_planned_calendar(start_date: str, days: int=7) -> dict:
+        """Read planned calendar entries for up to 30 days; past is not actual consumption."""
+        return await safe(lambda r:r.calendar(start_date,days))
+    return server
+
+if __name__=="__main__":
+    build_server().run(transport="stdio")
