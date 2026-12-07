@@ -216,3 +216,32 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[anchor],{})
         self.assertIn(("official","r1"),rows[anchor+dt.timedelta(days=3)])
         self.assertIn(("created","LOCAL_TEST"),rows[anchor+dt.timedelta(days=3)])
+
+    async def test_resync_does_not_duplicate(self):
+        added=self.day_rows([{"id":"r1","name":"Test officiel"}])
+        b=self.calendar_bridge([[],[],added,added])
+        args={"date":dt.date.today().isoformat(),"id":"r1","kind":"official"}
+        p=await b.query("calendar_preview",args)
+        self.assertEqual((await b.query("calendar_confirm",{"confirmation":p["confirmation"]}))["status"],"verified")
+        p=await b.query("calendar_preview",args)
+        self.assertEqual(p["status"],"already_present")
+        self.assertIsNone(p["confirmation"])
+        b.api.add_recipes_to_calendar.assert_awaited_once()
+    async def test_compare_multiple_weeks_read_only(self):
+        today=dt.date.today()
+        later=today+dt.timedelta(days=8)
+        b=self.calendar_bridge([self.day_rows([{"id":"r1","name":"Test"}]),[]])
+        response=await b.query("calendar_compare",{"dates":[today.isoformat(),later.isoformat(),today.isoformat()]})
+        self.assertEqual(len(response["days"]),2)
+        self.assertEqual(response["days"][0]["entries"][0]["id"],"r1")
+        self.assertTrue(response["days"][1]["known"])
+        self.assertEqual(response["days"][1]["entries"],[])
+        self.assertEqual(b.api.get_recipes_in_calendar_week.await_count,2)
+        b.api.add_recipes_to_calendar.assert_not_awaited()
+        b.api.add_custom_recipes_to_calendar.assert_not_awaited()
+    async def test_compare_rejects_invalid_dates(self):
+        b=self.calendar_bridge([])
+        for dates in [[],["invalid"],[None],[ (dt.date.today()+dt.timedelta(days=91)).isoformat()]]:
+            with self.assertRaises(ValueError):
+                await b.query("calendar_compare",{"dates":dates})
+        b.api.get_recipes_in_calendar_week.assert_not_awaited()

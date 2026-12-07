@@ -1,7 +1,7 @@
 name: Local Cookidoo qualification
 on:
   push:
-    branches: [feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064, feat/local-cookidoo-v0641, fix/local-cookidoo-v0641-week, feat/local-cookidoo-v0642, fix/local-cookidoo-v06421, fix/local-cookidoo-v06422, fix/local-cookidoo-v06423]
+    branches: [feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064, feat/local-cookidoo-v0641, fix/local-cookidoo-v0641-week, feat/local-cookidoo-v0642, fix/local-cookidoo-v06421, fix/local-cookidoo-v06422, fix/local-cookidoo-v06423, feat/local-cookidoo-v0643]
   pull_request:
     paths: ['local/**', '.github/workflows/local-cookidoo.yml']
 permissions:
@@ -27,3 +27,4 @@ jobs:
       - run: node local/test_week_ui.cjs
       - run: node local/test_draft_ui.cjs
       - run: node local/test_sync_ui.cjs
+      - run: node local/test_reconcile_ui.cjs
