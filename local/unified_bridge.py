@@ -18,6 +18,8 @@ import local_cookidoo as legacy
 import analytics_dashboard as analytics
 import family_memory as mem
 import family_analytics as ana
+import family_calendar as calendar
+import calendar_page
 
 HOST="127.0.0.1"
 PORT=8766
@@ -69,6 +71,7 @@ class LocalConnection:
 NAV="""<nav aria-label="Navigation principale" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0">
 <a href="/">Accueil · Scénarios et analytique</a>
 <a href="/explorer">Explorer · Collections · Calendrier</a>
+<a href="/calendar">Calendrier familial SQLite</a>
 </nav>"""
 CONNECT="""<section style="margin:12px 0;padding:12px;border:1px solid #bacbc1;border-radius:8px">
 <h2>Connexion Cookidoo</h2><p id="connection-state" role="status"></p>
@@ -99,6 +102,19 @@ void connectionStatus();
 # Import is deliberately explicit, main only, never overwrites a draft.
 # Side recipes remain visible, as the stable remote write path only supports a free date.
 IMPORT_JS="""
+async function migrateDraft(start,end){
+ if(busy||batchRunning)return;
+ busy=true;closeCalendar();calendarPanel.hidden=false;
+ calendarPanel.append(node('h3','Copier les brouillons vers SQLite'),node('p','Les dates déjà planifiées sont conservées. Aucun envoi Cookidoo.'));
+ try{
+ const response=await fetch('/calendar-local?'+new URLSearchParams({start,end}),{headers:{'X-Local-Token':token}});
+ if(!response.ok)throw Error('Lecture impossible');const data=await response.json();
+ const pending=[];const list=node('ul');for(const x of data.days){const r=weekDraft.get(x.day);if(!r)continue;const eligible=!x.main&&!x.side&&!x.locked&&!x.source&&x.day>=isoLocal(new Date())&&x.day<=shiftDate(isoLocal(new Date()),90);list.append(node('li',x.day+' · '+r.name+' · '+(eligible?'À copier':'Conservé sans modification')));if(eligible)pending.push({day:x.day,etag:x.etag,main:{kind:r.kind,id:r.id,title:r.name},side:null,locked:weekLocks.has(x.day)})}calendarPanel.append(list);
+ const ok=node('button','Copier '+pending.length+' brouillon(s)');ok.disabled=!pending.length;const rev=planRevision;
+ ok.onclick=async()=>{if(busy||batchRunning||rev!==planRevision)return;busy=true;ok.disabled=true;let saved=0;try{for(const x of pending){const response=await fetch('/calendar-edit',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Token':token},body:JSON.stringify({...x,source:'legacy_import'})});if(!response.ok)throw Error('Conflit ou erreur — actualiser avant de reprendre');saved++}calendarPanel.append(node('p',saved+' brouillon(s) copiés dans SQLite.'))}catch(e){calendarPanel.append(node('p',saved+' copie(s) validée(s). '+e.message))}finally{busy=false;void drainPhotos()}};
+ const cancel=node('button','Fermer');cancel.onclick=closeCalendar;calendarPanel.append(ok,cancel);
+ }catch(e){calendarPanel.append(node('p',e.message))}finally{busy=false;void drainPhotos()}
+}
 async function importSelected(start,end){
  if(busy||batchRunning)return;
  busy=true;closeCalendar();calendarPanel.hidden=false;
@@ -132,10 +148,10 @@ async function importSelected(start,end){
 """
 def page_explorer(token):
     page=legacy.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token))
-    page=page.replace("V0.6.4.3 · session locale","V0.6.6.1 · Explorer")
+    page=page.replace("V0.6.4.3 · session locale","V0.6.6.2 · Explorer")
     page=page.replace("</header>","</header>"+NAV+CONNECT,1)
     page=page.replace("nav.append(compareWeek,compareAll,syncWeek,syncAll);",
-        "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);nav.append(loadPlan,compareWeek,compareAll,syncWeek,syncAll);",1)
+        "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan,compareWeek,compareAll,syncWeek,syncAll);",1)
     return page.replace("journalRender();\nvoid showWeek(isoLocal(new Date()));","journalRender();\n"+IMPORT_JS+CONNECT_JS+"void showWeek(isoLocal(new Date()));",1)
 
 def handler(path,connection,port,token):
@@ -158,26 +174,30 @@ def handler(path,connection,port,token):
             self.send_header("Referrer-Policy","no-referrer");self.end_headers();self.wfile.write(raw)
         def do_GET(self):
             route=urllib.parse.urlsplit(self.path)
-            if route.path not in ("/","/explorer","/connection","/selected-refs"):
+            if route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates"):
                 return super().do_GET()
             if not self.allowed():
                 self.result({"error":"forbidden"},403);return
             if route.path=="/":
                 page=analytics.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token)).replace("RIGHTS_PLACEHOLDER",json.dumps({"admin":True,"mobile":False}))
-                page=page.replace("V0.6.6 ·","V0.6.6.1 ·",1).replace("</header>","</header>"+NAV,1)
+                page=page.replace("V0.6.6 ·","V0.6.6.2 ·",1).replace("</header>","</header>"+NAV,1)
                 self.html_page(page);return
             if route.path=="/explorer":
                 self.html_page(page_explorer(token));return
+            if route.path=="/calendar":
+                self.html_page(calendar_page.PAGE.replace("NAV_PLACEHOLDER",NAV).replace("TOKEN_PLACEHOLDER",json.dumps(token)));return
             if not self.authorized():
                 self.result({"error":"forbidden"},403);return
             if route.path=="/connection":
                 self.result({"connected":connection.connected});return
             try:
                 q=urllib.parse.parse_qs(route.query)
-                self.result(selected_refs(path,q["start"][0],q["end"][0]))
+                if route.path=="/calendar-local":self.result(calendar.read(path,q["start"][0],q["end"][0]))
+                elif route.path=="/calendar-candidates":self.result(calendar.candidates(path,q.get("q",[""])[0]))
+                else:self.result(selected_refs(path,q["start"][0],q["end"][0]))
             except Exception:self.result({"error":"Période invalide"},400)
         def do_POST(self):
-            if self.path!="/connect" and not self.path.startswith("/api/"):
+            if self.path not in ("/connect","/calendar-edit") and not self.path.startswith("/api/"):
                 return super().do_POST()
             if not self.authorized():
                 self.result({"error":"forbidden"},403);return
@@ -186,6 +206,8 @@ def handler(path,connection,port,token):
                 if not 0<n<=4096 or self.headers.get_content_type()!="application/json":raise ValueError()
                 args=json.loads(self.rfile.read(n))
                 if not isinstance(args,dict):raise ValueError()
+                if self.path=="/calendar-edit":
+                    self.result(calendar.edit(path,args["day"],args["etag"],args.get("main"),args.get("side"),args["locked"],args.get("source","manual")));return
                 if self.path=="/connect":
                     email,password=args.get("email"),args.get("password")
                     if not isinstance(email,str) or not 1<=len(email)<=320 or not isinstance(password,str) or not 1<=len(password)<=1024:raise ValueError()
@@ -196,6 +218,8 @@ def handler(path,connection,port,token):
                 if not connection.connected:
                     self.result({"error":"Connecter Cookidoo pour utiliser cette fonction."},409);return
                 self.result(connection.run(action,args))
+            except calendar.Conflict as e:
+                self.result({"error":str(e)},409)
             except Exception as e:
                 self.result({"error":"Échec : "+legacy.diagnostic(e)},400)
     return Handler
@@ -213,7 +237,7 @@ def main():
         if a.login:
             connection.connect(input("Courriel Cookidoo : ").strip(),getpass.getpass("Mot de passe Cookidoo : "))
         with ThreadingHTTPServer((HOST,PORT),handler(a.db,connection,PORT,token)) as server:
-            print(f"Cookidoo Bridge V0.6.6.1 : http://{HOST}:{PORT}/",flush=True)
+            print(f"Cookidoo Bridge V0.6.6.2 : http://{HOST}:{PORT}/",flush=True)
             if not a.no_browser:webbrowser.open(f"http://{HOST}:{PORT}/")
             server.serve_forever()
     except KeyboardInterrupt:pass
