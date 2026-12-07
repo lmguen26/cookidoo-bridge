@@ -72,6 +72,32 @@ def parse_note(payload):
         if len(payload)==1: return parse_note(payload[0])
     raise ValueError("Format note inconnu")
 
+def parse_discovery(payload, source, limit):
+    if source == "recommendations" and isinstance(payload, dict) and isinstance(payload.get("stripes"), list):
+        groups = payload["stripes"]
+        if any(not isinstance(group, dict) or not isinstance(group.get("recipes"), list) for group in groups):
+            raise ValueError("Groupe de recommandations inconnu")
+        items = [recipe for group in groups for recipe in group["recipes"]]
+    elif source == "similar" and isinstance(payload, list):
+        items = payload
+    elif source == "bookmarks" and isinstance(payload, dict) and isinstance(payload.get("bookmarks"), list):
+        items = [item.get("recipe") if isinstance(item, dict) else None for item in payload["bookmarks"]]
+    else:
+        raise ValueError("Format de découverte inconnu")
+    recipes = {}
+    invalid = 0
+    for item in items:
+        rid = item.get("id") if isinstance(item, dict) else None
+        title = (item.get("title") or item.get("name")) if isinstance(item, dict) else None
+        if not isinstance(rid, str) or not OFFICIAL.fullmatch(rid) or not isinstance(title, str) or not 1 <= len(title.strip()) <= 500:
+            invalid += 1
+            continue
+        recipes.setdefault(rid, {"kind": "official", "id": rid, "title": title})
+    return {"source": source, "status": "partial" if invalid else "observed",
+            "recipes": list(recipes.values())[:limit], "invalid_count": invalid,
+            "truncated": len(recipes) > limit, "complete": False}
+
+
 class HistoryReader:
     def __init__(self,api,session):
         self.api=api
@@ -103,6 +129,21 @@ class HistoryReader:
         except Exception as exc:
             # Do not return upstream messages or credentials.
             return {"status":"request_failed","error_type":type(exc).__name__}
+
+    async def discovery(self, source, recipe_id=None, limit=10):
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("Limite invalide")
+        if source == "similar":
+            if not isinstance(recipe_id, str) or not OFFICIAL.fullmatch(recipe_id):
+                raise ValueError("Identifiant officiel requis")
+            path = "/recommender/mobile/simrec/" + recipe_id
+        elif source == "recommendations" and recipe_id is None:
+            path = "/recommender/web/fr-CA/foryou"
+        elif source == "bookmarks" and recipe_id is None:
+            path = "/organize/fr-CA/api/bookmark"
+        else:
+            raise ValueError("Source de découverte invalide")
+        return await self._read(path, lambda data: parse_discovery(data, source, limit))
 
     async def history(self,limit=20):
         if type(limit) is not int or not 1<=limit<=100: raise ValueError("Limite invalide")

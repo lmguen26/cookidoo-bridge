@@ -16,6 +16,7 @@ from local_cookidoo import plain, recipe_rows, recipe_details, created_details, 
 from history_readonly import HistoryReader
 import family_memory
 import family_analytics
+import family_planner
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
 ID_OFFICIAL = re.compile(r"r[0-9]{1,20}")
@@ -38,13 +39,15 @@ class Reader:
         self.history_reader = HistoryReader(api,session) if session is not None else None
         self.lock = asyncio.Lock()
 
-    async def search(self, query, limit=10):
+    async def search(self, query, limit=10, page=0):
         bounded_int(limit,1,20)
+        bounded_int(page,0,49)
         if not isinstance(query,str) or not 1<=len(query.strip())<=120:
             raise ValueError("Recherche de 1 à 120 caractères requise")
         async with self.lock:
-            rows=recipe_rows(await self.api.search_recipes(query.strip(),page_size=limit))
-        return {"recipes":rows[:limit],"complete":False,"scope":"single_search_page","locale":"fr-CA"}
+            options = {"page": page} if page else {}
+            rows=recipe_rows(await self.api.search_recipes(query.strip(),page_size=limit,**options))
+        return {"recipes":rows[:limit],"complete":False,"scope":"single_search_page","locale":"fr-CA","page":page}
 
     async def collections(self, kind="personal", max_pages=5):
         bounded_int(max_pages,1,10)
@@ -95,6 +98,11 @@ class Reader:
                 raw=plain(await self.api.get_custom_recipe(recipe_id))
                 row=created_details(raw,recipe_id)
                 row["timing_source"]={k:raw[k] for k in ("total_time","preparation_time","active_time") if k in raw}
+        row["source_fields"] = {key: raw[key] for key in (
+            "ingredients", "serving_size", "unit_text", "total_time", "preparation_time",
+            "active_time", "tools", "categories", "category", "machine_types", "nutrition",
+            "nutrition_groups", "thumbnail", "image", "tags",
+        ) if key in raw}
         return row
 
     async def calendar(self,start_date,days=7):
@@ -120,6 +128,12 @@ class Reader:
                     await asyncio.sleep(.35)
         return {"days":output,"complete":all(x["known"] for x in output),"semantics":"planned_calendar_only_not_cooked_history"}
 
+    async def discovery(self, source, recipe_id=None, limit=10):
+        if self.history_reader is None:
+            return {"status": "not_configured"}
+        async with self.lock:
+            return await self.history_reader.discovery(source, recipe_id, limit)
+
     async def history(self,limit=20):
         if self.history_reader is None: return {"status":"not_configured"}
         async with self.lock:
@@ -131,10 +145,10 @@ class Reader:
             return await self.history_reader.interactions(recipe_id,include_note)
 
 def capability_report():
-    return {"version":"0.6.5.3.1","transport":"stdio","mode":"read_only","locale":"fr-CA",
+    return {"version":"0.6.6","transport":"stdio","mode":"read_only","locale":"fr-CA",
             "cooked_history":"experimental_live_probe_required","personal_ratings":"experimental_live_probe_required","personal_notes":"experimental_opt_in_live_probe_required",
             "nutrition":"raw_source_groups_basis_unverified","calendar":"planned_not_consumed",
-            "scenario_generation":"not_implemented","sqlite":"local_memory_opt_in_read_only_mcp",
+            "scenario_generation":"deterministic_local_only","native_discovery":"mock_tested_live_probe_required","sqlite":"local_memory_opt_in_read_only_mcp",
             "remote_access":"disabled"}
 
 def build_server(reader=None):
@@ -184,9 +198,9 @@ def build_server(reader=None):
         """Report actual qualification status and limitations; no login required."""
         return capability_report()
     @server.tool(annotations=READ_ONLY)
-    async def search_recipes(query: str, limit: int=10) -> dict:
-        """Search one bounded page of the Canadian French catalogue."""
-        return await safe(lambda r:r.search(query,limit))
+    async def search_recipes(query: str, limit: int=10, page: int=0) -> dict:
+        """Search one bounded page of the Canadian French catalogue; page numbering starts at zero."""
+        return await safe(lambda r:r.search(query,limit,page))
     @server.tool(annotations=READ_ONLY)
     async def list_collections(kind: str="personal", max_pages: int=5) -> dict:
         """Read personal or managed collections; completeness explicitly reported."""
@@ -235,6 +249,21 @@ def build_server(reader=None):
             result.pop("heatmap",None)
             return result
         except Exception as exc:return {"status":"unavailable","error_type":type(exc).__name__}
+    @server.tool(annotations=READ_ONLY)
+    async def discover_cookidoo(source: str, recipe_id: str|None=None, limit: int=10) -> dict:
+        """Experimental GET only: recommendations, similar or bookmarks. Live qualification remains open."""
+        return await safe(lambda r:r.discovery(source,recipe_id,limit))
+
+    @server.tool(annotations=READ_ONLY)
+    def generate_family_scenarios(start_date: str, days: int=7) -> dict:
+        """Generate three local scenarios from private SQLite without Cookidoo access or writes."""
+        path = os.environ.get("COOKIDOO_MEMORY_DB")
+        if not path:
+            return {"status": "not_configured"}
+        try:
+            return family_planner.generate(path,start_date,days)
+        except Exception as exc:
+            return {"status": "unavailable", "error_type": type(exc).__name__}
     return server
 
 if __name__=="__main__":
