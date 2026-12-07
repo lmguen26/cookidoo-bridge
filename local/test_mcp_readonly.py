@@ -40,6 +40,6 @@ class ReadTests(unittest.IsolatedAsyncioTestCase):
     async def test_tool_allowlist(self):
         server=build_server(self.reader)
         tools=await server.list_tools()
-        self.assertEqual({t.name for t in tools},{"capabilities","search_recipes","list_collections","list_created_recipes","get_recipe_details","get_planned_calendar"})
+        self.assertEqual({t.name for t in tools},{"capabilities","search_recipes","list_collections","list_created_recipes","get_recipe_details","get_planned_calendar","get_cooking_history","get_recipe_interactions"})
         self.assertTrue(all(t.annotations.readOnlyHint for t in tools))
-        self.assertEqual(capability_report()["cooked_history"],"not_qualified")
+        self.assertEqual(capability_report()["cooked_history"],"experimental_live_probe_required")
