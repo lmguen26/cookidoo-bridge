@@ -14,6 +14,7 @@ from cookidoo_api import Cookidoo
 from cookidoo_api.types import CookidooConfig, CookidooLocalizationConfig
 from local_cookidoo import plain, recipe_rows, recipe_details, created_details, calendar_window, diagnostic
 from history_readonly import HistoryReader
+import family_memory
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
 ID_OFFICIAL = re.compile(r"r[0-9]{1,20}")
@@ -129,10 +130,10 @@ class Reader:
             return await self.history_reader.interactions(recipe_id,include_note)
 
 def capability_report():
-    return {"version":"0.6.5.1","transport":"stdio","mode":"read_only","locale":"fr-CA",
+    return {"version":"0.6.5.2","transport":"stdio","mode":"read_only","locale":"fr-CA",
             "cooked_history":"experimental_live_probe_required","personal_ratings":"experimental_live_probe_required","personal_notes":"experimental_opt_in_live_probe_required",
             "nutrition":"raw_source_groups_basis_unverified","calendar":"planned_not_consumed",
-            "scenario_generation":"not_implemented","sqlite":"not_implemented",
+            "scenario_generation":"not_implemented","sqlite":"local_memory_opt_in_read_only_mcp",
             "remote_access":"disabled"}
 
 def build_server(reader=None):
@@ -209,6 +210,20 @@ def build_server(reader=None):
     async def get_recipe_interactions(recipe_id: str, include_note: bool=False) -> dict:
         """Experimental official recipe ratings; personal note only when explicitly requested. Missing is not zero."""
         return await safe(lambda r:r.interactions(recipe_id,include_note))
+    @server.tool(annotations=READ_ONLY)
+    def get_family_memory_summary() -> dict:
+        """Read counts only from explicitly configured private SQLite memory; no login."""
+        path=os.environ.get("COOKIDOO_MEMORY_DB")
+        if not path:return {"status":"not_configured"}
+        try:return family_memory.summary(path)
+        except Exception as exc:return {"status":"unavailable","error_type":type(exc).__name__}
+    @server.tool(annotations=READ_ONLY)
+    def get_family_memory_context(start_date: str,end_date: str,limit: int=300) -> dict:
+        """Read local dated planning and feedback observations, not a consumption log. Explicit DB opt-in required."""
+        path=os.environ.get("COOKIDOO_MEMORY_DB")
+        if not path:return {"status":"not_configured"}
+        try:return family_memory.context(path,start_date,end_date,limit)
+        except Exception as exc:return {"status":"unavailable","error_type":type(exc).__name__}
     return server
 
 if __name__=="__main__":
