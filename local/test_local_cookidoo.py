@@ -140,8 +140,9 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
         b=self.calendar_bridge([self.day_rows(custom=["LOCAL_TEST"]),[]])
         args={"date":dt.date.today().isoformat(),"id":"LOCAL_TEST","kind":"created"}
         self.assertEqual((await b.query("calendar_preview",args))["status"],"already_present")
-        with self.assertRaises(ValueError):
-            await b.query("calendar_preview",args)
+        blocked=await b.query("calendar_preview",args)
+        self.assertEqual(blocked["status"],"blocked")
+        self.assertIn("Date absente",blocked["reason"])
         b.api.add_custom_recipes_to_calendar.assert_not_awaited()
     def test_german_units(self):
         self.assertEqual(parse_amount("1 TL"),(1,None,"tsp"))
@@ -172,3 +173,16 @@ class TestBridge(unittest.IsolatedAsyncioTestCase):
         result=await bridge.calendar_week(dt.date(2026,12,8))
         self.assertFalse(result["complete"])
         self.assertTrue(all(not x["known"] for x in result["days"]))
+
+    async def test_calendar_read_error_explained(self):
+        b=self.calendar_bridge([TimeoutError()])
+        r=await b.query("calendar_preview",{"date":dt.date.today().isoformat(),"id":"r1","kind":"official"})
+        self.assertEqual(r["status"],"blocked")
+        self.assertEqual(r["reason"],"TimeoutError")
+        b.api.add_recipes_to_calendar.assert_not_awaited()
+    async def test_calendar_confirm_read_error_no_mutation(self):
+        b=self.calendar_bridge([self.day_rows(),TimeoutError()])
+        p=await b.query("calendar_preview",{"date":dt.date.today().isoformat(),"id":"r1","kind":"official"})
+        r=await b.query("calendar_confirm",{"confirmation":p["confirmation"]})
+        self.assertEqual(r["status"],"blocked")
+        b.api.add_recipes_to_calendar.assert_not_awaited()

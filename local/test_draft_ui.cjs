@@ -38,13 +38,13 @@ await page.getByText('Semaine lue dans Cookidoo').waitFor();
 await day.getByText('Recette test A',{exact:true}).waitFor();
 assert.equal(await day.getByRole('button',{name:'Synchroniser vers Cookidoo'}).isEnabled(),true);
 await day.getByRole('button',{name:'Synchroniser vers Cookidoo'}).click();
-await page.getByRole('button',{name:'Confirmer l’ajout à Cookidoo'}).waitFor();
-assert.deepEqual(writes,['calendar_preview']);
-await page.locator('#calendarPanel').getByRole('button',{name:'Fermer'}).click();
+await page.getByRole('button',{name:'Confirmer la synchronisation (1)',exact:true}).waitFor();
+assert.deepEqual(writes,[]);
+await page.locator('#calendarPanel').getByRole('button',{name:'Annuler'}).click();
 await day.getByRole('button',{name:'Déverrouiller'}).click();
 await day.getByRole('button',{name:'Retirer du brouillon'}).click();
 assert.equal(await day.locator('.draft-entry').count(),0);
-assert.deepEqual(writes,['calendar_preview']);
+assert.deepEqual(writes,[]);
 assert.deepEqual(errors,[]);
 console.log('PASS: direct selection, local placement, lock, reload persistence, removal, no writes');
 }finally{await browser.close()}
