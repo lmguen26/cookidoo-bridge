@@ -13,6 +13,7 @@ from mcp.types import ToolAnnotations
 from cookidoo_api import Cookidoo
 from cookidoo_api.types import CookidooConfig, CookidooLocalizationConfig
 from local_cookidoo import plain, recipe_rows, recipe_details, created_details, calendar_window, diagnostic
+from history_readonly import HistoryReader
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
 ID_OFFICIAL = re.compile(r"r[0-9]{1,20}")
@@ -30,8 +31,9 @@ def date_value(value):
 
 class Reader:
     """Explicit allowlist of SDK reads. No arbitrary method invocation."""
-    def __init__(self, api):
+    def __init__(self, api, session=None):
         self.api = api
+        self.history_reader = HistoryReader(api,session) if session is not None else None
         self.lock = asyncio.Lock()
 
     async def search(self, query, limit=10):
@@ -116,9 +118,19 @@ class Reader:
                     await asyncio.sleep(.35)
         return {"days":output,"complete":all(x["known"] for x in output),"semantics":"planned_calendar_only_not_cooked_history"}
 
+    async def history(self,limit=20):
+        if self.history_reader is None: return {"status":"not_configured"}
+        async with self.lock:
+            return await self.history_reader.history(limit)
+
+    async def interactions(self,recipe_id,include_note=False):
+        if self.history_reader is None: return {"status":"not_configured"}
+        async with self.lock:
+            return await self.history_reader.interactions(recipe_id,include_note)
+
 def capability_report():
-    return {"version":"0.6.5","transport":"stdio","mode":"read_only","locale":"fr-CA",
-            "cooked_history":"not_qualified","personal_ratings":"not_qualified","personal_notes":"not_qualified",
+    return {"version":"0.6.5.1","transport":"stdio","mode":"read_only","locale":"fr-CA",
+            "cooked_history":"experimental_live_probe_required","personal_ratings":"experimental_live_probe_required","personal_notes":"experimental_opt_in_live_probe_required",
             "nutrition":"raw_source_groups_basis_unverified","calendar":"planned_not_consumed",
             "scenario_generation":"not_implemented","sqlite":"not_implemented",
             "remote_access":"disabled"}
@@ -153,7 +165,7 @@ def build_server(reader=None):
                 cfg=CookidooConfig(email=email,password=password,localization=CookidooLocalizationConfig(country_code="ca",language="fr-CA",url="https://cookidoo.ca/foundation/fr-CA"))
                 api=Cookidoo(session,cfg=cfg)
                 await api.login()
-                reader=Reader(api)
+                reader=Reader(api,session)
             except BaseException:
                 await session.close()
                 session=None
@@ -189,6 +201,14 @@ def build_server(reader=None):
     async def get_planned_calendar(start_date: str, days: int=7) -> dict:
         """Read planned calendar entries for up to 30 days; past is not actual consumption."""
         return await safe(lambda r:r.calendar(start_date,days))
+    @server.tool(annotations=READ_ONLY)
+    async def get_cooking_history(limit: int=20) -> dict:
+        """Experimental recorded cooking history, not proof of consumption or full frequency. Inspect status."""
+        return await safe(lambda r:r.history(limit))
+    @server.tool(annotations=READ_ONLY)
+    async def get_recipe_interactions(recipe_id: str, include_note: bool=False) -> dict:
+        """Experimental official recipe ratings; personal note only when explicitly requested. Missing is not zero."""
+        return await safe(lambda r:r.interactions(recipe_id,include_note))
     return server
 
 if __name__=="__main__":
