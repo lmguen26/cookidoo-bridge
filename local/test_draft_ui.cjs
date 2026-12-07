@@ -14,7 +14,7 @@ const action=new URL(request.url()).pathname.split('/').pop(),args=request.postD
 let body={};
 if(action==='week'){
  const start=new Date(args.date+'T12:00:00');start.setDate(start.getDate()-start.getDay());
- const days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(d.getDate()+i);return {date:d.toISOString().slice(0,10),known:true,entries:[]}});
+ const days=Array.from({length:7},(_,i)=>{const d=new Date(start);d.setDate(d.getDate()+i);return {date:d.toISOString().slice(0,10),known:i!==0,entries:i===1?[{id:'r999',kind:'official',title:'Recette existante'}]:[]}});
  body={start:days[0].date,end:days[6].date,days,complete:true};
 }else if(action==='search')body={recipes:[{id:'r1',name:'Recette test A',minutes:20},{id:'r2',name:'Recette test B',minutes:25}],data:{}};
 else if(action==='details')body={recipe:{title:'Test',ingredients:[],nutrition:null},data:{}};
@@ -36,10 +36,15 @@ assert.equal(writes.length,0);
 await page.reload();
 await page.getByText('Semaine lue dans Cookidoo').waitFor();
 await day.getByText('Recette test A',{exact:true}).waitFor();
+assert.equal(await day.getByRole('button',{name:'Synchroniser vers Cookidoo'}).isEnabled(),true);
+await day.getByRole('button',{name:'Synchroniser vers Cookidoo'}).click();
+await page.getByRole('button',{name:'Confirmer l’ajout à Cookidoo'}).waitFor();
+assert.deepEqual(writes,['calendar_preview']);
+await page.locator('#calendarPanel').getByRole('button',{name:'Fermer'}).click();
 await day.getByRole('button',{name:'Déverrouiller'}).click();
 await day.getByRole('button',{name:'Retirer du brouillon'}).click();
 assert.equal(await day.locator('.draft-entry').count(),0);
-assert.equal(writes.length,0);
+assert.deepEqual(writes,['calendar_preview']);
 assert.deepEqual(errors,[]);
 console.log('PASS: direct selection, local placement, lock, reload persistence, removal, no writes');
 }finally{await browser.close()}
