@@ -74,7 +74,7 @@ class FamilyV066Tests(unittest.IsolatedAsyncioTestCase):
         dates = ["2025-01-01", "2025-01-02"]
         items = [recipe(i) for i in range(1, 7)] + [recipe(20), recipe(100, "Mouture du café")]
         mem.import_calendar(self.path, {"days": [{"date": d, "known": True, "entries": items} for d in dates]}, dates)
-        analytics.set_policy(self.path, "official", "r20", "side", False)
+        planner.save_traits(self.path, "official", "r20", {"category": "side"})
         with mem.write(self.path) as c:
             for number in range(7, 17):
                 mem.upsert_recipe(c, recipe(number))

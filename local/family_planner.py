@@ -157,7 +157,13 @@ def snapshot(path, start, end):
                     recipe["traits"]["minutes"] = math.ceil(seconds / 60)
         if analytics.exists(c, "bridge_recipe_traits"):
             for kind, rid, data in c.execute("SELECT * FROM bridge_recipe_traits"):
-                recipes[kind, rid]["traits"].update(json.loads(data))
+                recipe = recipes[kind, rid]
+                traits = json.loads(data)
+                recipe["traits"].update(traits)
+                category = traits.get("category")
+                if recipe["category"] == "unclassified" and category in analytics.CATEGORY:
+                    recipe["category"] = category
+                    recipe["excluded"] |= category == "technical"
         if analytics.exists(c, "bridge_collection_recipe"):
             for kind, rid, function in c.execute("""SELECT r.kind,r.recipe_id,b.function FROM bridge_collection_recipe r
                     JOIN bridge_collection b ON b.source=r.source AND b.id=r.collection_id"""):
@@ -193,7 +199,7 @@ def screen(recipe, settings):
     traits = recipe["traits"]
     tags = set(traits.get("tags", ()))
     ingredients = set(traits.get("ingredients", ()))
-    if recipe["excluded"] or (traits.get("category") or recipe["category"]) in settings.get("excluded_categories", ()):
+    if recipe["excluded"] or {traits.get("category"), recipe["category"]}.intersection(settings.get("excluded_categories", ())):
         return None
     if tags.intersection(settings.get("excluded_tags", ())) or any(
         f" {blocked} " in f" {ingredient} "
