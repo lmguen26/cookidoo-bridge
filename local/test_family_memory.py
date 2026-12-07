@@ -1,6 +1,7 @@
 import datetime as dt
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 import family_memory as m
@@ -55,7 +56,8 @@ class MemoryTests(unittest.TestCase):
         with m.connection(self.path,True) as c:
             with self.assertRaises(sqlite3.OperationalError):c.execute("DELETE FROM recipe")
         foreign=self.path.parent/"foreign.sqlite3"
-        with sqlite3.connect(foreign) as c:c.execute("CREATE TABLE unrelated(x)")
+        with closing(sqlite3.connect(foreign)) as c:
+            with c:c.execute("CREATE TABLE unrelated(x)")
         with self.assertRaises(ValueError):m.initialize(foreign)
     def test_failed_import_rollback(self):
         m.import_calendar(self.path,payload([R]),[DAY])
