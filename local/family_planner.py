@@ -1,6 +1,7 @@
 """Deterministic local planning. All historical signals refer to calendar observations."""
 from collections import Counter, defaultdict
 import datetime as dt
+import hashlib
 import json
 import math
 
@@ -17,6 +18,17 @@ PROFILE_SCHEMA = (
     """CREATE TABLE bridge_meal_lock(
         day TEXT PRIMARY KEY, kind TEXT NOT NULL, recipe_id TEXT NOT NULL,
         FOREIGN KEY(kind,recipe_id) REFERENCES recipe(kind,id)) STRICT""",
+)
+CHOICE_SCHEMA = (
+    """CREATE TABLE bridge_selected_meal(
+        day TEXT PRIMARY KEY,
+        mode TEXT NOT NULL CHECK(mode IN ('continuity','balance','discovery')),
+        main_kind TEXT, main_id TEXT, side_kind TEXT, side_id TEXT,
+        CHECK((main_kind IS NULL)=(main_id IS NULL)),
+        CHECK((side_kind IS NULL)=(side_id IS NULL)),
+        CHECK(side_id IS NULL OR main_id IS NOT NULL),
+        FOREIGN KEY(main_kind, main_id) REFERENCES recipe(kind,id),
+        FOREIGN KEY(side_kind, side_id) REFERENCES recipe(kind,id)) STRICT""",
 )
 MODES = {"continuity": 2, "balance": 3, "discovery": 5}
 PROFILE_LISTS = ("preferred_tags", "excluded_tags", "excluded_categories", "excluded_ingredients",
@@ -284,4 +296,41 @@ def generate(path, start_day, days=7):
             meals.append(meal)
         scenarios[mode] = meals
     return {"start": start_day, "days": days, "scenarios": scenarios,
+            "revisions": {mode: revision(meals) for mode, meals in scenarios.items()},
             "source": "local_sqlite", "semantics": "planned_occurrences; verify dietary suitability and composite meal totals"}
+
+
+def revision(meals):
+    return hashlib.sha256(json.dumps(meals, sort_keys=True).encode()).hexdigest()
+
+
+def select_scenario(path, start, days, mode, expected_revision):
+    if mode not in MODES or not isinstance(expected_revision, str):
+        raise ValueError("Sélection invalide")
+    with mem.write(path) as c:
+        # Reserve the write before reading to prevent concurrent profile or lock edits.
+        meals = generate(path, start, days)["scenarios"][mode]
+        if revision(meals) != expected_revision:
+            raise ValueError("Scénario périmé")
+        migrate(c, 5, CHOICE_SCHEMA)
+        for meal in meals:
+            main, side = meal["main"] or {}, meal["side"] or {}
+            c.execute("""INSERT INTO bridge_selected_meal VALUES(?,?,?,?,?,?)
+                ON CONFLICT(day) DO UPDATE SET mode=excluded.mode, main_kind=excluded.main_kind,
+                main_id=excluded.main_id, side_kind=excluded.side_kind, side_id=excluded.side_id""",
+                      (meal["date"], mode, main.get("kind"), main.get("id"), side.get("kind"), side.get("id")))
+    return {"mode": mode, "days": days}
+
+
+def selected(path, start, end):
+    start, end = mem.day_value(start), mem.day_value(end)
+    if not 0 <= (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days < 90:
+        raise ValueError("Horizon invalide")
+    with mem.connection(path, True) as c:
+        mem.assert_schema(c)
+        if not analytics.exists(c, "bridge_selected_meal"):
+            return []
+        return [dict(r) for r in c.execute("""SELECT p.day,p.mode,m.title AS main,s.title AS side
+            FROM bridge_selected_meal p LEFT JOIN recipe m ON m.kind=p.main_kind AND m.id=p.main_id
+            LEFT JOIN recipe s ON s.kind=p.side_kind AND s.id=p.side_id
+            WHERE p.day BETWEEN ? AND ? ORDER BY p.day""", (start, end))]

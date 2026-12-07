@@ -91,6 +91,8 @@ def role(path, token):
         return None
     with mem.connection(path, True) as c:
         mem.assert_schema(c)
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE name='bridge_session'").fetchone():
+            return None
         account = c.execute("""SELECT a.role FROM bridge_session s JOIN bridge_account a ON a.name=s.username
             WHERE s.digest=? AND s.expires_at>?""", (digest(token), mem.utc())).fetchone()
     return account[0] if account else None

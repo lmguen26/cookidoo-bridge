@@ -69,6 +69,9 @@ with tempfile.TemporaryDirectory() as tmp:
       for (const box of await page.locator('#scenarios details').all()) {
         assert.equal(await box.getByRole('button', { name: 'Déverrouiller', exact: true, includeHidden: true }).count(), 1);
       }
+      await page.getByRole('button', { name: 'Choisir Continuité' }).click();
+      await page.getByText('Plan enregistré localement.').waitFor();
+      await page.getByText('Plan local enregistré').waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     }
     assert.deepEqual(errors, []);

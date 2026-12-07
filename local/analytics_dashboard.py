@@ -1,6 +1,7 @@
 """Local analytics dashboard on loopback only. No Cookidoo login/network writes."""
 import argparse
 import datetime as dt
+import datetime as dt
 import json
 import secrets
 import ssl
@@ -62,6 +63,11 @@ async function plan(){
  try{
   const q=new URLSearchParams({start:$('plan-start').value,days:$('horizon').value});
   const r=await api('/scenarios?'+q);root.replaceChildren();
+  if(r.selected.length){
+   const saved=el('details');saved.append(el('summary','Plan local enregistré'));
+   table(saved,['Date','Repas','Scénario'],r.selected.map(m=>[m.day,[m.main,m.side].filter(Boolean).join(' · ')||'—',modes[m.mode]]));
+   root.append(saved);
+  }
   for(const [mode, meals] of Object.entries(r.scenarios)){
    const box=el('details');box.open=mode==='continuity';box.append(el('summary',modes[mode]));
    table(box,['Date','Repas','Action'],meals.map(m=>{
@@ -75,7 +81,16 @@ async function plan(){
      catch(e){status.textContent=e.message;button.disabled=false}
     };
     return [m.date,cell,button];
-   }));root.append(box);
+   }));
+   const choose=el('button','Choisir '+modes[mode]);choose.type='button';
+   choose.onclick=async()=>{
+    choose.disabled=true;
+    try{
+     await api('/scenario-selection',{start:r.start,days:r.days,mode,revision:r.revisions[mode]});
+     await plan();status.textContent='Plan enregistré localement.';
+    }catch(e){status.textContent=e.message;choose.disabled=false}
+   };
+   box.append(choose);root.append(box);
   }
   status.textContent='Scénarios calculés.';
  }catch(e){status.textContent=e.message}
@@ -186,7 +201,9 @@ def handler(path, port=PORT, token=TOKEN, https_host=None):
                 elif route.path == "/policy":
                     self.result(ana.read_policy(path))
                 elif route.path == "/scenarios":
-                    self.result(planner.generate(path, query["start"][0], int(query.get("days", ["7"])[0])))
+                    result = planner.generate(path, query["start"][0], int(query.get("days", ["7"])[0]))
+                    end = dt.date.fromisoformat(result["start"]) + dt.timedelta(days=result["days"]-1)
+                    self.result({**result, "selected": planner.selected(path, result["start"], end.isoformat())})
                 elif route.path == "/profile" and role == "admin":
                     self.result(planner.profile(path))
                 elif route.path == "/catalog" and role == "admin":
@@ -234,6 +251,9 @@ def handler(path, port=PORT, token=TOKEN, https_host=None):
                 elif self.path == "/profile":
                     self.result(planner.save_profile(path, data))
                     return
+                elif self.path == "/scenario-selection":
+                    self.result(planner.select_scenario(path, data["start"], data["days"], data["mode"], data["revision"]))
+                    return
                 elif self.path == "/meal-lock":
                     planner.lock(path, data["day"], data.get("kind"), data.get("id"))
                 else:
@@ -243,6 +263,22 @@ def handler(path, port=PORT, token=TOKEN, https_host=None):
             except Exception:
                 self.result({"error":"invalid_request_or_database"},400)
     return Handler
+
+def dashboard_server(path, listen, port, https_host=None, tls=None):
+    if (https_host is None) != (tls is None) or (listen != HOST and tls is None):
+        raise ValueError("HTTPS requis hors boucle locale")
+    class DashboardServer(ThreadingHTTPServer):
+        def get_request(self):
+            socket, address = super().get_request()
+            socket.settimeout(10)
+            if tls:
+                socket = tls.wrap_socket(socket, server_side=True, do_handshake_on_connect=False)
+            return socket, address
+
+    server = DashboardServer((listen, port), handler(path, port, https_host=https_host))
+    server.RequestHandlerClass = handler(path, server.server_port, https_host=https_host)
+    return server
+
 
 def main():
     p=argparse.ArgumentParser()
@@ -263,11 +299,7 @@ def main():
         tls.load_cert_chain(a.cert, a.key)
     mem.verify(a.db)
     address = f"{'https' if tls else 'http'}://{a.https_host or HOST}:{a.port}/"
-    with ThreadingHTTPServer((a.listen,a.port),handler(a.db,a.port,https_host=a.https_host),bind_and_activate=False) as server:
-        if tls:
-            server.socket = tls.wrap_socket(server.socket, server_side=True)
-        server.server_bind()
-        server.server_activate()
+    with dashboard_server(a.db, a.listen, a.port, a.https_host, tls) as server:
         print(f"Cookidoo Bridge V0.6.6 : {address}",flush=True)
         if not a.no_browser:webbrowser.open(address)
         try:server.serve_forever()
