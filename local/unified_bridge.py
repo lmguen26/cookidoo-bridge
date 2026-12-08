@@ -23,6 +23,10 @@ import family_calendar as calendar
 import family_sync as sync
 import family_access as access
 import calendar_page
+import workspace_pages
+import family_needs as needs
+import family_supply as supply
+import family_cooklang as cooklang
 
 HOST="127.0.0.1"
 PORT=8766
@@ -84,9 +88,11 @@ class LocalConnection:
 NAV="""<nav aria-label="Navigation principale" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0">
 <a href="/">Accueil · Scénarios et analytique</a>
 <a href="/explorer">Explorer · Collections · Calendrier</a>
-<a href="/explorer#collections">Mes recettes</a>
+<a href="/cooklang">Mes recettes</a>
 <a href="/calendar">Planification</a>
 <a href="/#plan">Scénarios</a>
+<a href="/inventory">Inventaire</a>
+<a href="/shopping">Épicerie</a>
 <a href="/#refresh">Analytique</a>
 <a href="/#settings">Paramètres</a>
 </nav>"""
@@ -102,7 +108,7 @@ async function connectionStatus(){
  const state=document.querySelector('#connection-state'),form=document.querySelector('#connection-form');
  try{const r=await fetch('/connection',{headers:{'X-Local-Token':token}});
  if(!r.ok)throw Error('Connexion indisponible');
- const d=await r.json();state.textContent=d.connected?'Cookidoo connecté':'Mode hors ligne — analytique disponible';form.hidden=d.connected;
+ const d=await r.json();state.textContent=d.connected?'Cookidoo connecté':'Mode hors ligne — analytique disponible';form.hidden=d.connected||!canConnect;
  }catch(e){state.textContent=e.message}
 }
 document.querySelector('#connection-form').onsubmit=async e=>{
@@ -163,17 +169,64 @@ async function importSelected(start,end){
  finally{busy=false;calendarPanel.scrollIntoView({block:'nearest'});void drainPhotos()}
 }
 """
-def page_explorer(token):
+HOME_CALENDAR = """<section><h2>Cette semaine</h2><div id="home-week" class="line" aria-live="polite"></div>
+<p><a href="/calendar">Ouvrir la planification</a></p></section>"""
+HOME_JS = """
+(async()=>{
+ const target=$('home-week'),date=new Date();
+ date.setDate(date.getDate()-date.getDay());
+ const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+ const start=iso(date);date.setDate(date.getDate()+6);
+ try{
+  const data=await api('/calendar-local?'+new URLSearchParams({start,end:iso(date)}));
+  for(const item of data.days){const box=el('div',undefined,'kpi');
+   box.append(el('small',item.day),el('div',item.components.map(x=>x.title).join(' · ')||'—'));target.append(box)}
+ }catch(error){target.textContent=error.message}
+})();
+"""
+PLAN_RECIPE_JS = """
+function planRecipe(r){
+ if(busy||batchRunning)return;
+ closeCalendar();calendarPanel.hidden=false;
+ const today=isoLocal(new Date()), date=node('input'), confirm=node('button','Ajouter au plan SQLite'), info=node('p');
+ date.type='date';date.value=today;date.min=today;date.max=shiftDate(today,90);
+ date.setAttribute('aria-label','Jour du repas');
+ calendarPanel.append(node('h3',r.name),date,confirm,info);
+ confirm.onclick=async()=>{
+  confirm.disabled=true;
+  try{
+   const args=new URLSearchParams({start:date.value,end:date.value});
+   const opts={headers:{'X-Local-Token':token}};
+   const response=await fetch('/calendar-local?'+args,opts);
+   if(!response.ok)throw Error('Calendrier indisponible');
+   const [day]=(await response.json()).days;
+   const item={kind:r.kind||'official',id:r.id,title:r.name};
+   if(day.components.some(x=>x.kind===item.kind&&x.id===item.id))throw Error('Préparation déjà planifiée');
+   opts.method='POST';opts.headers['Content-Type']='application/json';
+   opts.body=JSON.stringify({day:day.day,etag:day.etag,components:[...day.components,item],locked:false});
+   const result=await fetch('/calendar-edit',opts);
+   if(!result.ok)throw Error((await result.json()).error||'Calendrier indisponible');
+   info.textContent='Préparation enregistrée dans SQLite.';
+  }catch(error){info.textContent=error.message;confirm.disabled=false}
+ };
+}
+"""
+def page_explorer(token,admin=True):
     page=legacy.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token))
     page=page.replace("V0.6.4.3 · session locale","V0.6.6.2 · Explorer")
     page=page.replace("</header>","</header>"+NAV+CONNECT,1)
     page=page.replace("nav.append(compareWeek,compareAll,syncWeek,syncAll);",
         "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan,compareWeek,compareAll,syncWeek,syncAll);",1)
-    return page.replace("journalRender();\nvoid showWeek(isoLocal(new Date()));","journalRender();\n"+IMPORT_JS+CONNECT_JS+"void showWeek(isoLocal(new Date()));",1)
+    page=page.replace("bar.append(choose,b,plan);","const direct=node('button','Planifier dans SQLite');direct.onclick=()=>planRecipe(r);bar.append(choose,b,direct);")
+    return page.replace("journalRender();\nvoid showWeek(isoLocal(new Date()));","journalRender();\n"+IMPORT_JS+PLAN_RECIPE_JS+("const canConnect="+json.dumps(admin)+";")+CONNECT_JS+"void showWeek(isoLocal(new Date()));",1)
 
 def handler(path,connection,port,token,https_host=None,enable_sync=False):
     base=analytics.handler(path,port,token=token,https_host=https_host)
     page_token = "" if https_host else token
+    views = {"/inventory":"inventory","/shopping":"shopping","/cooklang":"cooklang"}
+    get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document"}
+    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval"}
+    admin_routes = {"/ingredients","/cook-import","/cook-approval"}
     actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare"}
     class Handler(base):
         def authorized(self):
@@ -193,19 +246,24 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             self.send_header("Referrer-Policy","no-referrer");self.end_headers();self.wfile.write(raw)
         def do_GET(self):
             route=urllib.parse.urlsplit(self.path)
-            if route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates","/sync-journal"):
+            if route.path not in views and route.path not in get_routes and route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates","/sync-journal"):
                 return super().do_GET()
             if not self.allowed():
                 self.result({"error":"forbidden"},403);return
-            if https_host and not self.role() and route.path in ("/", "/explorer", "/calendar"):
+            if https_host and not self.role() and (route.path in views or route.path in ("/", "/explorer", "/calendar")):
                 self.html_page(analytics.LOGIN)
+                return
+            if route.path in views:
+                self.html_page(workspace_pages.render(views[route.path],NAV,page_token,not https_host or self.role()=="admin"))
                 return
             if route.path=="/":
                 page=analytics.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(page_token)).replace("RIGHTS_PLACEHOLDER",json.dumps({"admin":not https_host or self.role()=="admin","mobile":bool(https_host)}))
                 page=page.replace("V0.6.6 ·","V0.6.6.2 ·",1).replace("</header>","</header>"+NAV,1)
+                page=page.replace('<section><h2>Scénarios</h2>',HOME_CALENDAR+'<section><h2>Scénarios</h2>',1)
+                page=page.replace("</script>",HOME_JS+"</script>",1)
                 self.html_page(page);return
             if route.path=="/explorer":
-                self.html_page(page_explorer(page_token));return
+                self.html_page(page_explorer(page_token,not https_host or self.role()=="admin"));return
             if route.path=="/calendar":
                 self.html_page(calendar_page.PAGE.replace("NAV_PLACEHOLDER",NAV).replace("TOKEN_PLACEHOLDER",json.dumps(page_token)));return
             if not self.authorized():
@@ -214,6 +272,16 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 self.result({"connected":connection.connected});return
             try:
                 q=urllib.parse.parse_qs(route.query)
+                if route.path in get_routes:
+                    if route.path=="/inventory-data":
+                        data=supply.inventory(path)
+                    elif route.path=="/supply":
+                        data=supply.supply(path,q["start"][0],int(q["days"][0]))
+                    elif route.path=="/cook-documents":
+                        data=cooklang.listing(path)
+                    else:
+                        data=cooklang.view(path,q["id"][0],int(q["version"][0]))
+                    self.result(data);return
                 if route.path=="/sync-journal":self.result(sync.journal(path,q["start"][0],q["end"][0]))
                 elif route.path=="/calendar-local":self.result(calendar.read(path,q["start"][0],q["end"][0]))
                 elif route.path=="/calendar-candidates":self.result(calendar.candidates(path,q.get("q",[""])[0]))
@@ -221,15 +289,24 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             except Exception:self.result({"error":"Période invalide"},400)
         def do_POST(self):
             sync_routes = {"/sync-preview", "/sync-confirm", "/sync-reconcile"}
-            if self.path not in ("/connect","/calendar-edit") and self.path not in sync_routes and not self.path.startswith("/api/"):
+            if self.path not in ("/connect","/calendar-edit") and self.path not in sync_routes and self.path not in post_routes and not self.path.startswith("/api/"):
                 return super().do_POST()
             if not self.authorized():
                 self.result({"error":"forbidden"},403);return
             try:
                 n=int(self.headers.get("Content-Length",0))
-                if not 0<n<=4096 or self.headers.get_content_type()!="application/json":raise ValueError()
+                limit = 1024*1024 if self.path=="/cook-import" else 32768 if self.path in post_routes or self.path=="/calendar-edit" else 4096
+                if not 0<n<=limit or self.headers.get_content_type()!="application/json":raise ValueError()
                 args=json.loads(self.rfile.read(n))
                 if not isinstance(args,dict):raise ValueError()
+                if self.path in post_routes:
+                    if self.path in admin_routes and self.role()!="admin":
+                        self.result({"error":"forbidden"},403);return
+                    endpoint={"/ingredients":needs.save_ingredient,"/inventory":supply.save_stock,
+                              "/shopping-item":supply.save_item,"/cook-import":cooklang.ingest,
+                              "/cook-approval":cooklang.approval}[self.path]
+                    data=args["documents"] if self.path=="/cook-import" else args
+                    self.result(endpoint(path,data));return
                 if self.path in sync_routes:
                     if self.role() != "admin" or self.path == "/sync-confirm" and not enable_sync:
                         self.result({"error":"Synchronisation non autorisée."},403);return
@@ -260,6 +337,8 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 self.result(connection.run(action,args))
             except calendar.Conflict as e:
                 self.result({"error":str(e)},409)
+            except ValueError as e:
+                self.result({"error":str(e) if self.path in post_routes else "Requête invalide"},400)
             except Exception as e:
                 self.result({"error":"Échec : "+legacy.diagnostic(e)},400)
     return Handler

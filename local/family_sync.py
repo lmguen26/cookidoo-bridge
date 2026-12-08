@@ -111,7 +111,10 @@ def confirm(path, connection, identifier, owner):
 def reconcile(path, connection, identifier, owner):
     with mem.connection(path, True) as c:
         mem.assert_schema(c)
-        row = stored(c, identifier, owner)
+        # A new administrator session may reconcile after a restart or revocation.
+        row = c.execute("SELECT * FROM bridge_sync WHERE id=?", (identifier,)).fetchone()
+        if not row:
+            raise ValueError("Aperçu absent")
         if row["status"] != "uncertain":
             return {"id": identifier, "status": row["status"]}
         pending = json.loads(row["plan"])

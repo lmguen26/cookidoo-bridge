@@ -17,6 +17,10 @@ from history_readonly import HistoryReader
 import family_memory
 import family_analytics
 import family_planner
+import family_calendar
+import family_supply
+import family_needs
+import family_cooklang
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
 ID_OFFICIAL = re.compile(r"r[0-9]{1,20}")
@@ -145,7 +149,7 @@ class Reader:
             return await self.history_reader.interactions(recipe_id,include_note)
 
 def capability_report():
-    return {"version":"0.6.6.2","transport":"stdio","mode":"read_only","locale":"fr-CA",
+    return {"version":"0.8.0","transport":"stdio","mode":"read_only","locale":"fr-CA",
             "cooked_history":"experimental_live_probe_required","personal_ratings":"experimental_live_probe_required","personal_notes":"experimental_opt_in_live_probe_required",
             "nutrition":"raw_source_groups_basis_unverified","calendar":"planned_not_consumed",
             "scenario_generation":"deterministic_local_only","native_discovery":"mock_tested_live_probe_required","sqlite":"local_memory_opt_in_read_only_mcp",
@@ -264,6 +268,41 @@ def build_server(reader=None):
             return family_planner.generate(path,start_date,days)
         except Exception as exc:
             return {"status": "unavailable", "error_type": type(exc).__name__}
+    def local_only(callback, *args):
+        path = os.environ.get("COOKIDOO_MEMORY_DB")
+        if not path:
+            return {"status":"not_configured"}
+        try:
+            return callback(path,*args)
+        except Exception as error:
+            return {"status":"unavailable","error_type":type(error).__name__}
+
+    @server.tool(annotations=READ_ONLY)
+    def get_local_calendar(start_date: str, end_date: str) -> dict:
+        """Read local preparations and separately observed Cookidoo assignments."""
+        return local_only(family_calendar.read,start_date,end_date)
+
+    @server.tool(annotations=READ_ONLY)
+    def get_local_ingredient_needs(start_date: str, days: int=7) -> dict:
+        """Consolidate local ingredients and source uncertainty for 3, 5, 7 or 14 days."""
+        return local_only(family_needs.needs,start_date,days)
+
+    @server.tool(annotations=READ_ONLY)
+    def get_local_inventory() -> dict:
+        """Read confirmed pantry and freezer observations without changing quantities."""
+        return local_only(family_supply.inventory)
+
+    @server.tool(annotations=READ_ONLY)
+    def get_local_recipe_versions() -> dict:
+        """List private Cooklang recipe versions and their approval status."""
+        result=local_only(family_cooklang.listing)
+        return {"versions":result} if isinstance(result,list) else result
+
+    @server.tool(annotations=READ_ONLY)
+    def get_local_cooklang_recipe(recipe_id: str, version: int) -> dict:
+        """Read one private Cooklang document and its derived structured recipe."""
+        return local_only(family_cooklang.view,recipe_id,version)
+
     return server
 
 if __name__=="__main__":
