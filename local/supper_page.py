@@ -334,7 +334,7 @@ SCRIPT = r"""
   ui.connected=connected;$('catalog-refresh').disabled=!connected;
   if(connected)void request('/connection').then(d=>{
    for(const id of ['cookidough-recommend','cookidough-search','cookidough-ingredients','cookidough-history'])$(id).disabled=!d.cookidough;
-   $('cookidough-status').textContent=d.cookidough?'Cookidough disponible · lecture seule':'Cookidough absent : relancer l’installation V0.8.2.';
+   $('cookidough-status').textContent=d.cookidough?'Cookidough disponible · lecture seule':'Cookidough indisponible : '+(d.cookidough_error||'relancer l’installation.');
   }).catch(e=>$('cookidough-status').textContent=e.message);
   $('supper-connection-state').textContent=connected?'Cookidoo connecté':canConnect?'Cookidoo non connecté — scénarios locaux disponibles':'Cookidoo non connecté — demander au gestionnaire';
   $('supper-connection-panel').hidden=connected||!canConnect;
