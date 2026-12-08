@@ -1,0 +1,48 @@
+name: Cookidough compatibility prototype
+on:
+  pull_request:
+    paths: ['local/**', '.github/workflows/cookidough-qualification.yml']
+  push:
+    branches: ['feat/cookidough-integration-prototype']
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r local/requirements.txt
+      - run: python local/cookidough_probe.py
+      - run: python -m unittest discover -s local -p 'test_*.py' -v
+      - name: Fetch pinned upstream source
+        run: |
+          git clone https://github.com/Poket-Jony/cookidough-mcp.git "$RUNNER_TEMP/cookidough"
+          git -C "$RUNNER_TEMP/cookidough" checkout --detach d1fc3b27cd428d8c694bcb60e918423dc7134012
+      - name: Experimental SDK compatibility environment
+        run: |
+          python -m pip install 'pydantic>=2.7' 'pydantic-settings>=2.4' 'recipe-scrapers>=15' 'pytest>=8' 'pytest-asyncio>=0.23' 'pytest-cov>=5' 'mcp[cli]>=2,<3'
+          python -m pip check
+          python local/cookidough_probe.py
+      - name: Exercise actual upstream draft and DTO
+        run: |
+          export PYTHONPATH="$RUNNER_TEMP/cookidough/src:$PWD/local"
+          python - <<'PY'
+          from datetime import date
+          from cookidough_mcp.session import CookidoughSession
+          from cookidough_mcp.models import CalendarDay
+          from cookidough_probe import normalize_week, validate_draft
+          row = CalendarDay(id="2026-12-06", title="Sunday", custom_recipe_ids=["test_1"])
+          assert ("created", "test_1") in normalize_week([row], date(2026,12,6))[date(2026,12,6)]
+          draft, report = validate_draft(dict(name="Test carrots", ingredients=["200 g carrots"], steps=["Chop carrots 5 sec / speed 5."], servings=2, prep_minutes=5, total_minutes=5))
+          assert draft.servings == 2 and 0 <= report.score <= 100
+          PY
+      - name: Upstream offline tests against 0.19
+        run: |
+          export PYTHONPATH="$RUNNER_TEMP/cookidough/src"
+          cd "$RUNNER_TEMP/cookidough"
+          python -m pytest -o addopts='' tests/test_session_methods.py tests/test_quality.py tests/test_annotations.py
