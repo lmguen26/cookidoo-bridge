@@ -1,7 +1,7 @@
 name: Local Cookidoo qualification
 on:
   push:
-    branches: [main, feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064, feat/local-cookidoo-v0641, fix/local-cookidoo-v0641-week, feat/local-cookidoo-v0642, fix/local-cookidoo-v06421, fix/local-cookidoo-v06422, fix/local-cookidoo-v06423, feat/local-cookidoo-v0643, feat/bridge-v066, feat/bridge-v0661-unified, feat/bridge-v0662-calendar, feat/bridge-v080, feat/bridge-v081-ux-redesign, fix/bridge-v0811-weekly-recovery, fix/bridge-v0812-scenario-regeneration]
+    branches: [main, feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064, feat/local-cookidoo-v0641, fix/local-cookidoo-v0641-week, feat/local-cookidoo-v0642, fix/local-cookidoo-v06421, fix/local-cookidoo-v06422, fix/local-cookidoo-v06423, feat/local-cookidoo-v0643, feat/bridge-v066, feat/bridge-v0661-unified, feat/bridge-v0662-calendar, feat/bridge-v080, feat/bridge-v081-ux-redesign, fix/bridge-v0811-weekly-recovery, fix/bridge-v0812-scenario-regeneration, feat/bridge-v082-cookidough]
   pull_request:
     paths: ['local/**', '.github/workflows/local-cookidoo.yml']
 permissions:
@@ -31,6 +31,14 @@ jobs:
           echo "COOKCLI=$work/cook" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s local -p 'test_local_cookidoo.py' -v
       - run: python -m unittest discover -s local -p 'test_family_supper.py' -v
+      - run: python -m unittest discover -s local -p 'test_cookidough_live.py' -v
+      - name: Verify real pinned Cookidough imports with Bridge dependencies
+        run: |
+          python -m pip install -r local/requirements-mcp.txt 'pydantic>=2.7' 'pydantic-settings>=2.4' 'recipe-scrapers>=15'
+          git clone https://github.com/Poket-Jony/cookidough-mcp.git .bridge-tools/cookidough
+          git -C .bridge-tools/cookidough checkout --detach d1fc3b27cd428d8c694bcb60e918423dc7134012
+          python -m pip check
+          PYTHONPATH=local python -c 'from cookidough_live import session_for; s=session_for("test@example.invalid","fake"); assert callable(s.get_recipe_recommendations)'
       - run: python -m py_compile local/local_cookidoo.py
       - uses: actions/setup-node@v4
         with:
