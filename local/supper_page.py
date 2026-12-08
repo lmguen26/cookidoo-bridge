@@ -109,12 +109,14 @@ SCRIPT = r"""
   const panel=el('details');panel.append(el('summary','Données nutritionnelles de la source'));
   if(Array.isArray(nutrition.groups)){
    for(const group of nutrition.groups){
+    if(!group||!Array.isArray(group.recipe_nutritions))continue;
     if(group.name)panel.append(el('h4',group.name));
-    for(const amount of group.recipe_nutritions||[]){
+    for(const amount of group.recipe_nutritions){
+     if(!amount||!Array.isArray(amount.nutritions))continue;
      if(amount.quantity!=null||amount.unit_notation)
       panel.append(el('p',[amount.quantity,amount.unit_notation].filter(x=>x!=null).join(' ')));
-     const list=el('ul');for(const value of amount.nutritions||[])
-      if(value.number!=null)list.append(el('li',[value.type,value.number,value.unittype].filter(x=>x!=null).join(' ')));
+     const list=el('ul');for(const value of amount.nutritions)
+      if(value&&value.number!=null)list.append(el('li',[value.type,value.number,value.unittype].filter(x=>x!=null).join(' ')));
      panel.append(list);
     }
    }
@@ -254,7 +256,11 @@ SCRIPT = r"""
   if(!ui.data)return;
   await request('/supper-confirm',{start:ui.data.start,revisions:ui.data.days.map(row=>row.etag)});await loadWeek();
  });
- $('supper-discover').onclick=run(async()=>{await request('/api/discover',{});await loadWeek()});
+ $('supper-discover').onclick=run(async()=>{
+  const result=await request('/api/discover',{});
+  if(!result.recipes?.length){status.textContent='Aucune recommandation Cookidoo disponible.';return}
+  await loadWeek();
+ });
  start.value=sunday(isoToday);
  void request('/connection').then(result=>{ui.connected=result.connected;$('supper-discover').hidden=!ui.connected;
   $('supper-remote').hidden=!ui.connected;}).catch(()=>{}).finally(()=>run(loadWeek)());

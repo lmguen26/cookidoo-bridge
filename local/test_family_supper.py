@@ -72,6 +72,17 @@ class SupperTests(unittest.TestCase):
         supper.confirm(self.path,self.start,[row["etag"] for row in current["days"]])
         self.assertTrue(supper.week(self.path,self.start)["confirmed"])
 
+    def test_curated_complement_combines_cookidoo_with_cooklang(self):
+        from family_cooklang import approval, ingest
+        local,=ingest(self.path,[{"filename":"Légumes.cook","content":"Rôtir @carotte{300%g}."}])
+        approval(self.path,{"id":local["id"],"version":1,"revision":1,"reviewed":True,"category":"side"})
+        planner.save_traits(self.path,"official","r2",{"category":"main","complete_meal":False,
+                                                      "complements":[{"kind":"unknown","id":local["id"]}]})
+        options=[item for days in supper.week(self.path,self.start)["strategies"].values()
+                 for day in days for item in day["options"] if item["components"][0]["id"]=="r2"]
+        self.assertTrue(options)
+        self.assertEqual(options[0]["components"][1]["id"],local["id"])
+
     def test_cache_and_links_cover_original_and_created_recipes(self):
         catalog.remember_browsed(self.path,"collections",{"items":[{"recipes":[
             {"id":"r1","name":"Soupe repas","image":"https://assets.tmecosys.com/soup.jpg"}]}]})

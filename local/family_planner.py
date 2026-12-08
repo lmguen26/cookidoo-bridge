@@ -55,12 +55,21 @@ def number(value, maximum):
 
 
 def normalize_profile(data):
-    keys = {*PROFILE_LISTS, "contexts", "portions", "max_minutes", "max_kcal", "max_active_minutes"}
+    keys = {*PROFILE_LISTS, "contexts", "portions", "max_minutes", "max_kcal", "max_active_minutes", "equipment_capacity"}
     if not isinstance(data, dict) or data.keys() - keys:
         raise ValueError("Champ de profil inconnu")
     profile = {key: words(data[key]) for key in PROFILE_LISTS if key in data}
     for key, maximum in (("portions", 100), ("max_minutes", 1440), ("max_kcal", 10000), ("max_active_minutes", 1440)):
         profile[key] = number(data.get(key), maximum)
+    if "equipment_capacity" in data:
+        capacity = data["equipment_capacity"]
+        if not isinstance(capacity,dict) or len(capacity)>30:
+            raise ValueError("Capacité des équipements invalide")
+        profile["equipment_capacity"] = {}
+        for label,value in capacity.items():
+            if value is None:
+                raise ValueError("Indiquer le nombre d’équipements disponibles")
+            profile["equipment_capacity"][words([label])[0]] = number(value,20)
     contexts = data.get("contexts", [])
     if not isinstance(contexts, list) or len(contexts) > 100:
         raise ValueError("Contextes invalides")
@@ -91,7 +100,7 @@ def save_profile(path, data):
 
 
 def save_traits(path, kind, recipe_id, data):
-    keys = {*TRAIT_LISTS, "protein", "cuisine", "technique", "category", "portions", "minutes", "active_minutes", "kcal_per_portion", "complete_meal"}
+    keys = {*TRAIT_LISTS, "protein", "cuisine", "technique", "category", "portions", "minutes", "active_minutes", "kcal_per_portion", "complete_meal", "complements"}
     if not isinstance(data, dict) or data.keys() - keys:
         raise ValueError("Métadonnée inconnue")
     traits = {key: words(data[key]) for key in TRAIT_LISTS if key in data}
@@ -105,8 +114,22 @@ def save_traits(path, kind, recipe_id, data):
     for key, maximum in (("portions", 100), ("minutes", 1440), ("active_minutes", 1440), ("kcal_per_portion", 10000)):
         if data.get(key) is not None:
             traits[key] = number(data[key], maximum)
+    if "complements" in data:
+        values = data["complements"]
+        if not isinstance(values,list) or len(values)>20:
+            raise ValueError("Compléments invalides")
+        traits["complements"] = []
+        for value in values:
+            if not isinstance(value,dict) or set(value)!={"kind","id"}:
+                raise ValueError("Référence de complément invalide")
+            mem.recipe_value({**value,"title":"Complément"})
+            if value not in traits["complements"]:
+                traits["complements"].append(value)
     with mem.write(path) as c:
         migrate(c, 3, PROFILE_SCHEMA)
+        for value in traits.get("complements",()):
+            if not c.execute("SELECT 1 FROM recipe WHERE kind=? AND id=?",(value["kind"],value["id"])).fetchone():
+                raise ValueError("Référence de complément inconnue")
         c.execute("""INSERT INTO bridge_recipe_traits VALUES(?,?,?)
             ON CONFLICT(kind,recipe_id) DO UPDATE SET document=excluded.document""",
                   (kind, recipe_id, json.dumps(traits)))

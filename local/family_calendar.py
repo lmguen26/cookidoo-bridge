@@ -118,8 +118,10 @@ def edit(path,day,etag,main,side,locked,source="manual",preparations=None,*,conn
         if current["etag"]!=etag:raise Conflict("Le calendrier a changé; actualiser")
         # Locked meal must be explicitly unlocked first; even side changes blocked.
         if current["locked"]:
-            unchanged = (preparations == current["components"]) if preparations is not None else (
-                main == current["main"] and side == current["side"])
+            def identities(items):
+                return [(item["kind"],item["id"],item.get("portions")) if item else None for item in items]
+            unchanged = (identities(preparations) == identities(current["components"])) if preparations is not None else (
+                identities([main,side]) == identities([current["main"],current["side"]]))
             if locked or not unchanged:raise Conflict("Déverrouiller avant modification")
             c.execute("DELETE FROM bridge_meal_lock WHERE day=?",(day,))
             touch(c,day,source)

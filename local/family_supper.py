@@ -45,10 +45,12 @@ def composition(main, side_keys, recipes, settings):
     components = [ref(first)]
     selected = [traits]
     if traits.get("complete_meal") is False:
+        curated = [(r["kind"],r["id"]) for r in traits.get("complements",())]
+        compatible = list(dict.fromkeys([*curated,*side_keys]))
         for category in ("side", "sauce"):
-            for key in side_keys:
-                recipe = recipes[key]
-                if recipe["category"] != category or planner.screen(recipe, settings) is None:
+            for key in compatible:
+                recipe = recipes.get(key)
+                if not recipe or recipe["category"] != category or planner.screen(recipe, settings) is None:
                     continue
                 if category == "sauce" and len(components) == 1:
                     continue
@@ -59,7 +61,8 @@ def composition(main, side_keys, recipes, settings):
                     continue
                 components.append(ref(recipe))
                 selected = next_traits
-                warnings.append("Association historique à vérifier.")
+                if key not in curated:
+                    warnings.append("Association historique à vérifier.")
                 break
         if len(components) == 1:
             warnings.append("Accompagnement à déterminer.")
@@ -72,8 +75,10 @@ def composition(main, side_keys, recipes, settings):
     warnings.append("Équilibre nutritionnel à vérifier." if totals["kcal_per_portion"] is None
                     else "Calories par portion disponibles; équilibre du repas à vérifier.")
     equipment = [set(item.get("equipment", ())) for item in selected]
+    usage = Counter(label for group in equipment for label in group)
+    capacity = settings.get("equipment_capacity", {})
     if len(equipment) > 1 and (any(not value for value in equipment) or
-                               sum(map(len,equipment)) != len(set.union(*equipment))):
+                               any(count>capacity.get(label,1) for label,count in usage.items())):
         warnings.append("Utilisation simultanée des équipements à vérifier.")
     return {"components":components,"warnings":warnings,"totals":totals}
 
