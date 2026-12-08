@@ -178,7 +178,17 @@ def snapshot(path, start, end):
         if analytics.exists(c, "bridge_meal_lock"):
             locks = {day: (kind, rid) for day, kind, rid in c.execute(
                 "SELECT * FROM bridge_meal_lock WHERE day BETWEEN ? AND ?", (start, end))}
-        return recipes, history, locks, load_profile(c)
+        profile = load_profile(c)
+        if analytics.exists(c, "bridge_stock"):
+            from family_supply import stocks
+            from family_needs import registry
+            ingredients, aliases, _ = registry(c)
+            confirmed = {x["ingredient_id"] for x in stocks(c) if not x["review_due"] and (
+                x["level"] in ("sufficient", "abundant") or (x["quantity"] or 0)>0 or x["pieces"])}
+            names = {alias for alias, identity in aliases.items() if identity in confirmed}
+            names.update(analytics.norm(ingredients[i]["name"]) for i in confirmed)
+            profile["available_ingredients"] = sorted(names | set(profile.get("available_ingredients",())))
+        return recipes, history, locks, profile
 
 
 def signals(history, start, recipes):

@@ -27,6 +27,7 @@ import workspace_pages
 import family_needs as needs
 import family_supply as supply
 import family_cooklang as cooklang
+import family_release
 
 HOST="127.0.0.1"
 PORT=8766
@@ -347,6 +348,8 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--db",type=Path,default=mem.default_path())
     p.add_argument("--no-browser",action="store_true")
+    p.add_argument("--prepare-only",action="store_true",
+                   help="Sauvegarder et migrer SQLite, puis quitter")
     p.add_argument("--login",action="store_true",help="Connexion préalable facultative dans le terminal")
     p.add_argument("--listen",default=HOST)
     p.add_argument("--enable-cookidoo-sync",action="store_true",help="Autoriser les ajouts après confirmation explicite")
@@ -362,7 +365,12 @@ def main():
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.minimum_version=ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(a.cert,a.key)
-    mem.verify(a.db)
+    backup = family_release.prepare(a.db)
+    if backup:
+        print("Sauvegarde SQLite vérifiée :",backup,flush=True)
+    if a.prepare_only:
+        print("Migrations et intégrité SQLite vérifiées.",flush=True)
+        return
     connection=LocalConnection()
     token=secrets.token_urlsafe(32)
     try:
