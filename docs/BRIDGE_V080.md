@@ -18,7 +18,7 @@ $App = Join-Path $env:LOCALAPPDATA 'CookidooBridge\application'
 
 L’installation clone la branche ou met à jour un checkout propre en avance rapide. Elle installe la venv et CookCLI 0.42.0 avec vérification SHA-256. Elle crée ou vérifie la base, sauvegarde une base existante avant migration, applique les migrations dans une transaction, puis vérifie l’intégrité et les clés étrangères. Le premier lancement avec une ancienne base produit le fichier `<nom-base>.before-v080.sqlite3` dans son dossier. Pour qualifier sur une copie, passer le même `-Database C:\chemin\copie.sqlite3` à l’installation et au lanceur. Le tableau s’ouvre sur `http://127.0.0.1:8766/`.
 
-Pour restaurer, arrêter le serveur, conserver une copie de l’état actuel, puis copier la sauvegarde vérifiée vers un nouveau chemin et exécuter `local/memory_cli.py --db <copie> verify`. Démarrer le lanceur sur cette copie. Les migrations 1 à 11 sont additives et conservent le schéma de mémoire V1. Les sauvegardes SQLite comprennent les documents Cooklang, l’index et les choix enregistrés.
+Pour restaurer, arrêter le serveur, conserver une copie de l’état actuel, puis copier la sauvegarde vérifiée vers un nouveau chemin et exécuter `local/memory_cli.py --db <copie> verify`. Démarrer le lanceur sur cette copie. Les migrations 1 à 12 sont additives et conservent le schéma de mémoire V1. Les sauvegardes SQLite comprennent les documents Cooklang, l’index et les choix enregistrés.
 
 ## Accès HTTPS privé et comptes
 
@@ -77,3 +77,13 @@ foreach ($name in 'week','draft','sync','reconcile','analytics','unified') {
 ```
 
 Les essais automatisés utilisent exclusivement des données synthétiques. La forme réelle des données Cookidoo, la fiabilité des ajouts composites, le certificat sur Safari et la durée familiale de cinq à dix minutes restent à qualifier. Le rendu statique des recettes GitHub Pages est distinct du serveur unifié.
+
+## Planifier les soupers
+
+L’accueil présente la semaine du dimanche au samedi. Choisir Continuité, Équilibre ou Découverte, puis choisir A ou B indépendamment chaque jour. Les deux options utilisent des plats principaux différents lorsque le catalogue admissible le permet. Une recette peut constituer le souper à elle seule. Dans les traits de la recette, la commande existante `recipe-traits` accepte `complete_meal: true` ou `false`, `active_minutes` et les champs nutritionnels déjà pris en charge. Un plat marqué incomplet peut recevoir un accompagnement ou une sauce dont l’association a été observée plusieurs fois. L’association et l’équilibre nutritionnel restent à vérifier. Les temps cumulés ne présument pas que tous les équipements peuvent fonctionner en parallèle.
+
+L’éditeur de souper permet de remplacer une préparation, d’en ajouter, d’en retirer et de rechercher des recettes locales ou Cookidoo. Un souper déverrouillé peut être déplacé vers une date libre. La confirmation enregistre la révision de la semaine et devient périmée après modification du plan. La régénération et le changement de stratégie préservent les choix. Seuls les choix enregistrés alimentent les besoins, l’épicerie et la synchronisation, même avant la confirmation de la semaine.
+
+Les fiches s’ouvrent dans le tableau sans navigation. Chaque préparation utilise ses propres identité, photo et lien. Pour les créations Cookidoo, le lien et le chargement des détails utilisent le parcours des recettes créées. Les recettes Cooklang exposent les informations de la version approuvée. Les cartes visibles consultent d’abord le cache SQLite, puis enrichissent les détails manquants ou périmés lorsque la session Cookidoo est ouverte. Les données mises en cache restent consultables hors ligne. Les photos distantes nécessitent une connexion si le navigateur ne possède pas déjà l’image. Les valeurs inconnues sont omises et les calories par portion requièrent une base confirmée.
+
+La migration 12 ajoute le suivi des confirmations. Sur une base V0.8.0 déjà migrée, la première ouverture crée une sauvegarde vérifiée `<nom-base>.before-suppers.sqlite3` avant son application.

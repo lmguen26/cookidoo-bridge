@@ -65,7 +65,7 @@ class FamilyV080Tests(unittest.TestCase):
         self.assertEqual(cal.read(self.path,TODAY,TODAY),original)
         self.assertIsNone(release.prepare(self.path))
         with mem.connection(self.path,True) as c:
-            self.assertEqual({r[0] for r in c.execute("SELECT version FROM bridge_migration")},set(range(1,12)))
+            self.assertEqual({r[0] for r in c.execute("SELECT version FROM bridge_migration")},set(range(1,13)))
             self.assertTrue(all(r["strict"] for r in c.execute("PRAGMA table_list") if r["name"].startswith("bridge_")))
 
     def test_sync_explicit_duplicate_and_concurrent_confirmation(self):

@@ -470,6 +470,9 @@ class Bridge:
                     raise ValueError("Saisir un terme de recherche")
                 data = plain(await self.api.search_recipes(q, page_size=5))
                 return {"recipes": recipe_rows(data), "data": data}
+            if action == "discover":
+                from history_readonly import HistoryReader
+                return await HistoryReader(self.api,self.session).discovery("recommendations",limit=10)
             if action == "details":
                 rid = args.get("id","")
                 if args.get("kind") == "created":
@@ -477,12 +480,12 @@ class Bridge:
                         raise ValueError("Identifiant de création invalide")
                     items = self.initial.get("created", [])
                     record = next((x for x in items if isinstance(x,dict) and x.get("id")==rid), None)
-                    if record is None:
-                        raise ValueError("Création absente du cache local")
+                    if record is None or args.get("refresh") is True:
+                        record = plain(await self.api.get_custom_recipe(rid))
                     return {"data": record, "recipe": created_details(record,rid)}
                 if not re.fullmatch(r"r[0-9]+",rid):
                     raise ValueError("Identifiant de recette officielle invalide")
-                if rid not in self.detail_cache:
+                if rid not in self.detail_cache or args.get("refresh") is True:
                     data = plain(await self.api.get_recipe_details(rid))
                     self.detail_cache[rid] = {"data": data, "recipe": recipe_details(data, rid)}
                 return self.detail_cache[rid]

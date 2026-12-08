@@ -55,11 +55,11 @@ def number(value, maximum):
 
 
 def normalize_profile(data):
-    keys = {*PROFILE_LISTS, "contexts", "portions", "max_minutes", "max_kcal"}
+    keys = {*PROFILE_LISTS, "contexts", "portions", "max_minutes", "max_kcal", "max_active_minutes"}
     if not isinstance(data, dict) or data.keys() - keys:
         raise ValueError("Champ de profil inconnu")
     profile = {key: words(data[key]) for key in PROFILE_LISTS if key in data}
-    for key, maximum in (("portions", 100), ("max_minutes", 1440), ("max_kcal", 10000)):
+    for key, maximum in (("portions", 100), ("max_minutes", 1440), ("max_kcal", 10000), ("max_active_minutes", 1440)):
         profile[key] = number(data.get(key), maximum)
     contexts = data.get("contexts", [])
     if not isinstance(contexts, list) or len(contexts) > 100:
@@ -91,14 +91,18 @@ def save_profile(path, data):
 
 
 def save_traits(path, kind, recipe_id, data):
-    keys = {*TRAIT_LISTS, "protein", "cuisine", "technique", "category", "portions", "minutes", "kcal_per_portion"}
+    keys = {*TRAIT_LISTS, "protein", "cuisine", "technique", "category", "portions", "minutes", "active_minutes", "kcal_per_portion", "complete_meal"}
     if not isinstance(data, dict) or data.keys() - keys:
         raise ValueError("Métadonnée inconnue")
     traits = {key: words(data[key]) for key in TRAIT_LISTS if key in data}
     for key in ("protein", "cuisine", "technique", "category"):
         if data.get(key) is not None:
             traits[key] = words([data[key]])[0]
-    for key, maximum in (("portions", 100), ("minutes", 1440), ("kcal_per_portion", 10000)):
+    if "complete_meal" in data:
+        if type(data["complete_meal"]) is not bool:
+            raise ValueError("Indiquer si la recette forme un repas complet")
+        traits["complete_meal"] = data["complete_meal"]
+    for key, maximum in (("portions", 100), ("minutes", 1440), ("active_minutes", 1440), ("kcal_per_portion", 10000)):
         if data.get(key) is not None:
             traits[key] = number(data[key], maximum)
     with mem.write(path) as c:
@@ -155,6 +159,11 @@ def snapshot(path, start, end):
                 seconds = detail.get("timing_source", {}).get("total_time")
                 if type(seconds) in (int, float) and 0 < seconds <= 86400:
                     recipe["traits"]["minutes"] = math.ceil(seconds / 60)
+                active = detail.get("timing_source", {}).get("active_time")
+                if type(active) in (int,float) and 0 < active <= 86400:
+                    recipe["traits"]["active_minutes"] = math.ceil(active / 60)
+                if detail.get("equipment"):
+                    recipe["traits"]["equipment"] = [analytics.norm(item) for item in detail["equipment"] if isinstance(item,str)]
         if analytics.exists(c, "bridge_recipe_traits"):
             for kind, rid, data in c.execute("SELECT * FROM bridge_recipe_traits"):
                 recipe = recipes[kind, rid]

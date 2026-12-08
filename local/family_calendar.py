@@ -1,6 +1,7 @@
 """Shared local calendar, using existing selected-meal and lock tables as authority.
 No remote writes. Day revision protects edits from another client.
 """
+from contextlib import nullcontext
 import datetime as dt
 import hashlib
 import json
@@ -72,7 +73,10 @@ def read_day(c,day):
     result["observed"] = {"known": bool(known), "at": known[0] if known else None,
                           "recipes": [dict(row) for row in rows]}
     result["lock_conflict"]=bool(locked and (not main or (main["kind"],main["id"])!=(locked["kind"],locked["id"])))
-    result["etag"]=hashlib.sha256(json.dumps({k:v for k,v in result.items() if k!="observed"},sort_keys=True).encode()).hexdigest()
+    lock_key = (locked["kind"],locked["id"]) if locked else None
+    revision = {"day":day,"lock":lock_key,"revision":result["revision"],"mode":result["mode"],
+                "components":[(r["kind"],r["id"],r.get("portions")) for r in result["components"]]}
+    result["etag"]=hashlib.sha256(json.dumps(revision,sort_keys=True).encode()).hexdigest()
     return result
 
 def read(path,start,end):
@@ -88,7 +92,7 @@ def editable(day):
         raise ValueError("Date hors horizon modifiable")
     return day
 
-def edit(path,day,etag,main,side,locked,source="manual",preparations=None):
+def edit(path,day,etag,main,side,locked,source="manual",preparations=None,*,connection=None):
     from family_planner import PROFILE_SCHEMA,CHOICE_SCHEMA
     day=editable(day)
     if type(locked) is not bool or not isinstance(etag,str) or source not in ("manual","legacy_import"):raise ValueError("Modification invalide")
@@ -109,7 +113,7 @@ def edit(path,day,etag,main,side,locked,source="manual",preparations=None):
             raise ValueError("Préparations dupliquées")
         main,side=(preparations+[None,None])[:2]
     if locked and main is None:raise ValueError("Verrou sans plat")
-    with mem.write(path) as c:
+    with (mem.write(path) if connection is None else nullcontext(connection)) as c:
         current=read_day(c,day)
         if current["etag"]!=etag:raise Conflict("Le calendrier a changé; actualiser")
         # Locked meal must be explicitly unlocked first; even side changes blocked.
@@ -151,6 +155,21 @@ def edit(path,day,etag,main,side,locked,source="manual",preparations=None):
         if locked:c.execute("INSERT INTO bridge_meal_lock VALUES(?,?,?)",(day,mk,mi))
         touch(c,day,source)
         return read_day(c,day)
+
+def move(path, day, etag, destination, destination_etag):
+    day, destination = editable(day), editable(destination)
+    if day == destination:
+        raise ValueError("Choisir une autre date")
+    with mem.write(path) as c:
+        origin, target = read_day(c,day), read_day(c,destination)
+        if origin["etag"] != etag or target["etag"] != destination_etag:
+            raise Conflict("Le calendrier a changé; actualiser")
+        if origin["locked"] or target["locked"] or target["components"] or not origin["components"]:
+            raise Conflict("Choisir un souper déverrouillé et une date libre")
+        edit(path,destination,destination_etag,None,None,False,preparations=origin["components"],connection=c)
+        edit(path,day,etag,None,None,False,preparations=[],connection=c)
+    return {"day":day,"destination":destination}
+
 
 class Conflict(ValueError):pass
 

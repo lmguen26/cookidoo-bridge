@@ -10,13 +10,14 @@ import family_needs
 import family_planner
 import family_supply
 import family_sync
+import family_supper
 
 MIGRATIONS = (
     (1,family_catalog.SCHEMA),(2,family_catalog.DETAIL_SCHEMA),
     (3,family_planner.PROFILE_SCHEMA),(4,family_access.SCHEMA),
     (5,family_planner.CHOICE_SCHEMA),(6,family_calendar.SCHEMA),
     (7,family_calendar.COMPONENT_SCHEMA),(8,family_sync.SCHEMA),
-    (9,family_needs.SCHEMA),(10,family_supply.SCHEMA),(11,family_cooklang.SCHEMA),
+    (9,family_needs.SCHEMA),(10,family_supply.SCHEMA),(11,family_cooklang.SCHEMA),(12,family_supper.SCHEMA),
 )
 
 
@@ -33,7 +34,7 @@ def prepare(path):
         return None
     backup = None
     if was_existing:
-        backup = path.with_name(path.name+".before-v080.sqlite3")
+        backup = path.with_name(path.name+(".before-suppers.sqlite3" if 11 in versions else ".before-v080.sqlite3"))
         try:
             mem.backup(path,backup)
         except FileExistsError:

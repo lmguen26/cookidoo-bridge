@@ -25,6 +25,8 @@ import family_supply as supply
 import family_cooklang as cooklang
 import family_catalog as catalog
 import family_release
+import family_supper as supper
+import supper_page
 
 HOST="127.0.0.1"
 PORT=8766
@@ -225,10 +227,10 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
     base=analytics.handler(path,port,token=token,https_host=https_host)
     page_token = "" if https_host else token
     views = {"/inventory":"inventory","/shopping":"shopping","/cooklang":"cooklang"}
-    get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document"}
-    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval"}
+    get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document","/supper-week","/supper-recipe"}
+    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich"}
     admin_routes = {"/ingredients","/cook-import","/cook-approval"}
-    actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare"}
+    actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare","discover"}
     class Handler(base):
         def authorized(self):
             return self.allowed() and bool(self.role())
@@ -260,8 +262,13 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             if route.path=="/":
                 page=analytics.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(page_token)).replace("RIGHTS_PLACEHOLDER",json.dumps({"admin":not https_host or self.role()=="admin","mobile":bool(https_host)}))
                 page=page.replace("V0.6.6 ·","V0.8.0 ·",1).replace("</header>","</header>"+NAV,1)
-                page=page.replace('<section><h2>Scénarios</h2>',HOME_CALENDAR+'<section><h2>Scénarios</h2>',1)
-                page=page.replace("</script>",HOME_JS+"</script>",1)
+                begin = page.index('<section><h2>Scénarios</h2>')
+                end = page.index('<section id="settings"',begin)
+                page = page[:begin]+HOME_CALENDAR+supper_page.PANEL+page[end:]
+                begin = page.index("async function plan(){")
+                end = page.index("$('logout').hidden",begin)
+                page = page[:begin]+page[end:]
+                page=page.replace("</script>",HOME_JS+"\n"+supper_page.SCRIPT+"</script>",1)
                 self.html_page(page);return
             if route.path=="/explorer":
                 self.html_page(page_explorer(page_token,not https_host or self.role()=="admin"));return
@@ -274,7 +281,11 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             try:
                 q=urllib.parse.parse_qs(route.query)
                 if route.path in get_routes:
-                    if route.path=="/inventory-data":
+                    if route.path=="/supper-week":
+                        data=supper.week(path,q["start"][0],int(q.get("rotation",["0"])[0]))
+                    elif route.path=="/supper-recipe":
+                        data=supper.recipe_card(path,q["kind"][0],q["id"][0])
+                    elif route.path=="/inventory-data":
                         data=supply.inventory(path)
                     elif route.path=="/supply":
                         data=supply.supply(path,q["start"][0],int(q["days"][0]))
@@ -303,6 +314,12 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 if self.path in post_routes:
                     if self.path in admin_routes and self.role()!="admin":
                         self.result({"error":"forbidden"},403);return
+                    if self.path=="/supper-confirm":
+                        self.result(supper.confirm(path,args["start"],args["revisions"]));return
+                    if self.path=="/supper-move":
+                        self.result(calendar.move(path,args["day"],args["etag"],args["destination"],args["destination_etag"]));return
+                    if self.path=="/supper-enrich":
+                        self.result(supper.refresh_card(path,connection,args["kind"],args["id"]));return
                     endpoint={"/ingredients":needs.save_ingredient,"/inventory":supply.save_stock,
                               "/shopping-item":supply.save_item,"/cook-import":cooklang.ingest,
                               "/cook-approval":cooklang.approval}[self.path]
