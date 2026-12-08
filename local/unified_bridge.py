@@ -209,7 +209,7 @@ function planRecipe(r){
 """
 def page_explorer(token,admin=True):
     page=legacy.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token))
-    page=page.replace("V0.6.4.3 · session locale","V0.8.0 · Explorer")
+    page=page.replace("V0.6.4.3 · session locale",f"V{bridge_ui.VERSION} · Explorer").replace("Cookidoo Bridge 0.6.4.3",f"Cookidoo Bridge {bridge_ui.VERSION}")
     page=page.replace("</header>","</header>"+CONNECT,1)
     page=page.replace("<body>",'<body><div class="ui-compat-nav">'+bridge_ui.nav("more")+'</div>',1)
     page=page.replace("</head>",'<link rel="stylesheet" href="/ui/bridge.css"></head>',1)
@@ -223,7 +223,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
     page_token = "" if https_host else token
     views = {"/inventory":"inventory","/shopping":"shopping","/cooklang":"cooklang"}
     get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document","/supper-week","/supper-recipe","/account-list"}
-    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich","/account-revoke","/account-set"}
+    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich","/catalog-refresh","/account-revoke","/account-set"}
     admin_routes = {"/ingredients","/cook-import","/cook-approval","/account-revoke","/account-set"}
     actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare","discover","cookidough_discover","cookidough_history"}
     class Handler(base):
@@ -281,7 +281,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             if not self.authorized():
                 self.result({"error":"forbidden"},401 if https_host else 403);return
             if route.path=="/connection":
-                self.result({"connected":connection.connected,"cookidough":getattr(connection,"cookidough",None) is not None});return
+                self.result({"connected":connection.connected,"cookidough":getattr(connection,"cookidough",None) is not None,"version":bridge_ui.VERSION,"mcp_transport":"stdio séparé, non démarré par le serveur Web"});return
             try:
                 q=urllib.parse.parse_qs(route.query)
                 if route.path in get_routes:
@@ -334,6 +334,20 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                         self.result(supper.confirm(path,args["start"],args["revisions"]));return
                     if self.path=="/supper-move":
                         self.result(calendar.move(path,args["day"],args["etag"],args["destination"],args["destination_etag"]));return
+                    if self.path=="/catalog-refresh":
+                        if not connection.connected:
+                            self.result({"error":"Connecter Cookidoo avant d'actualiser le catalogue."},409);return
+                        counts={}
+                        for action in ("collections","managed","created"):
+                            try:
+                                payload=connection.run(action,{})
+                                catalog.remember_browsed(path,action,payload)
+                                counts[action]="ok"
+                            except Exception:
+                                counts[action]="unavailable"
+                        with mem.connection(path,True) as c:
+                            total=c.execute("SELECT count(*) FROM recipe").fetchone()[0]
+                        self.result({"sources":counts,"catalogue":total});return
                     if self.path=="/supper-enrich":
                         self.result(supper.refresh_card(path,connection,args["kind"],args["id"]));return
                     endpoint={"/ingredients":needs.save_ingredient,"/inventory":supply.save_stock,
@@ -419,7 +433,8 @@ def main():
         factory=lambda port:handler(a.db,connection,port,token,a.https_host,a.enable_cookidoo_sync)
         with analytics.dashboard_server(a.db,a.listen,a.port,a.https_host,tls,factory) as server:
             url=f"{'https' if tls else 'http'}://{a.https_host or HOST}:{server.server_port}/"
-            print(f"Cookidoo Bridge : {url}",flush=True)
+            print(f"Cookidoo Bridge V{bridge_ui.VERSION} : {url}",flush=True)
+            print(f"Code : {Path(__file__).resolve()} ; SQLite : {a.db.resolve()}",flush=True)
             if not a.no_browser:webbrowser.open(url)
             server.serve_forever()
     except KeyboardInterrupt:pass
