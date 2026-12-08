@@ -1,0 +1,28 @@
+name: Release identity Windows
+on:
+  push:
+    branches: ['fix/bridge-v0821-release-diagnostics']
+  pull_request:
+    paths: ['local/bridge_build.py', 'tools/**', '.github/workflows/release-identity.yml']
+permissions:
+  contents: read
+jobs:
+  identity:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - shell: pwsh
+        run: |
+          $build = python local/bridge_build.py | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $build.version -ne '0.8.2.2' -or $build.commit -ne (git rev-parse HEAD) -or $build.dirty -ne $false) { throw 'Release identity mismatch' }
+          foreach ($file in @('tools/Install-CookidooBridge.ps1','tools/Start-CookidooBridge.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
