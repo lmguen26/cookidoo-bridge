@@ -178,16 +178,23 @@ SCRIPT = r"""
   $('supper-compare').href='/calendar?start='+encodeURIComponent(start.value);
   $('supper-confirm').disabled=!picked||confirmed;
  }
- async function loadWeek(){
+ async function loadWeek(regenerate=false){
   const sequence=++ui.load;start.value=sunday(start.value||today);
   status.textContent='Calcul des soupers…';
   const data=await request('/supper-week?'+new URLSearchParams({start:start.value,rotation:ui.rotation,theme:$('supper-theme').value}));
   if(sequence!==ui.load)return;
+  const previous=ui.data;
+  if(regenerate)for(const row of data.days)if(!row.locked&&row.components.length)ui.alternatives.add(row.day);
   ui.data=data;ui.facts=new Map((data.recipes||[]).map(item=>[key(item),item]));
   if(!data.days.some(row=>row.day===ui.day))
    ui.day=data.days.find(row=>row.day===today)?.day||data.days.find(editable)?.day||data.days[0].day;
   rememberDay();render();
-  status.textContent=data.confirmed?'Semaine confirmée.':'Scénarios calculés. Choisissez vos soupers.';
+  if(regenerate&&previous){
+   const signature=options=>JSON.stringify(options.map(o=>key(o.components[0])).sort());
+   const old=previous.strategies[mode.value],fresh=data.strategies[mode.value];
+   const changed=fresh.filter((d,i)=>signature(d.options)!==signature(old[i]?.options||[])).length;
+   status.textContent=changed?'Régénération '+ui.rotation+' : '+changed+' jour(s) avec des propositions différentes. Choix conservés.':'Aucune nouvelle alternative disponible avec ces critères. Changez de cuisine ou enrichissez le catalogue.';
+  }else status.textContent=data.confirmed?'Semaine confirmée.':'Scénarios calculés. Choisissez vos soupers.';
  }
  async function save(row,components,locked,advance=false){
   await request('/calendar-edit',{day:row.day,etag:row.etag,components,locked});
@@ -259,10 +266,10 @@ SCRIPT = r"""
  $('supper-move-close').onclick=()=>$('supper-mover').close();
  $('supper-edit-save').onclick=guarded(async()=>{await save(ui.editing,ui.components,false);$('supper-editor').close()},$('supper-edit-status'));
  $('supper-theme').onchange=guarded(async()=>{ui.rotation=0;await loadWeek()});
- $('plan').onsubmit=e=>{e.preventDefault();void guarded(async()=>{ui.rotation=0;await loadWeek()})({currentTarget:$('supper-generate')})};
+ $('plan').onsubmit=e=>{e.preventDefault();void guarded(async()=>{ui.rotation=ui.data?(ui.rotation+1)%101:0;await loadWeek(Boolean(ui.data))})({currentTarget:$('supper-generate')})};
  mode.onchange=()=>{if(ui.data){rememberDay();render()}};
  for(const [id,offset] of [['supper-prev',-7],['supper-next',7]])$(id).onclick=guarded(async()=>{start.value=step(start.value,offset);ui.rotation=0;await loadWeek()});
- $('supper-more').onclick=guarded(async()=>{ui.rotation=(ui.rotation+1)%101;await loadWeek()});
+ $('supper-more').onclick=guarded(async()=>{ui.rotation=(ui.rotation+1)%101;await loadWeek(true)});
  $('supper-today').onclick=guarded(async()=>{start.value=sunday(today);ui.day=today;ui.rotation=0;await loadWeek()});
  for(const [id,view] of [['supper-view-week','week'],['supper-view-day','day']])$(id).onclick=()=>{
   ui.view=view;ui.explicitView=true;if(ui.data)render();
