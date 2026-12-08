@@ -55,12 +55,21 @@ def number(value, maximum):
 
 
 def normalize_profile(data):
-    keys = {*PROFILE_LISTS, "contexts", "portions", "max_minutes", "max_kcal"}
+    keys = {*PROFILE_LISTS, "contexts", "portions", "max_minutes", "max_kcal", "max_active_minutes", "equipment_capacity"}
     if not isinstance(data, dict) or data.keys() - keys:
         raise ValueError("Champ de profil inconnu")
     profile = {key: words(data[key]) for key in PROFILE_LISTS if key in data}
-    for key, maximum in (("portions", 100), ("max_minutes", 1440), ("max_kcal", 10000)):
+    for key, maximum in (("portions", 100), ("max_minutes", 1440), ("max_kcal", 10000), ("max_active_minutes", 1440)):
         profile[key] = number(data.get(key), maximum)
+    if "equipment_capacity" in data:
+        capacity = data["equipment_capacity"]
+        if not isinstance(capacity,dict) or len(capacity)>30:
+            raise ValueError("Capacité des équipements invalide")
+        profile["equipment_capacity"] = {}
+        for label,value in capacity.items():
+            if value is None:
+                raise ValueError("Indiquer le nombre d’équipements disponibles")
+            profile["equipment_capacity"][words([label])[0]] = number(value,20)
     contexts = data.get("contexts", [])
     if not isinstance(contexts, list) or len(contexts) > 100:
         raise ValueError("Contextes invalides")
@@ -91,18 +100,36 @@ def save_profile(path, data):
 
 
 def save_traits(path, kind, recipe_id, data):
-    keys = {*TRAIT_LISTS, "protein", "cuisine", "technique", "category", "portions", "minutes", "kcal_per_portion"}
+    keys = {*TRAIT_LISTS, "protein", "cuisine", "technique", "category", "portions", "minutes", "active_minutes", "kcal_per_portion", "complete_meal", "complements"}
     if not isinstance(data, dict) or data.keys() - keys:
         raise ValueError("Métadonnée inconnue")
     traits = {key: words(data[key]) for key in TRAIT_LISTS if key in data}
     for key in ("protein", "cuisine", "technique", "category"):
         if data.get(key) is not None:
             traits[key] = words([data[key]])[0]
-    for key, maximum in (("portions", 100), ("minutes", 1440), ("kcal_per_portion", 10000)):
+    if "complete_meal" in data:
+        if type(data["complete_meal"]) is not bool:
+            raise ValueError("Indiquer si la recette forme un repas complet")
+        traits["complete_meal"] = data["complete_meal"]
+    for key, maximum in (("portions", 100), ("minutes", 1440), ("active_minutes", 1440), ("kcal_per_portion", 10000)):
         if data.get(key) is not None:
             traits[key] = number(data[key], maximum)
+    if "complements" in data:
+        values = data["complements"]
+        if not isinstance(values,list) or len(values)>20:
+            raise ValueError("Compléments invalides")
+        traits["complements"] = []
+        for value in values:
+            if not isinstance(value,dict) or set(value)!={"kind","id"}:
+                raise ValueError("Référence de complément invalide")
+            mem.recipe_value({**value,"title":"Complément"})
+            if value not in traits["complements"]:
+                traits["complements"].append(value)
     with mem.write(path) as c:
         migrate(c, 3, PROFILE_SCHEMA)
+        for value in traits.get("complements",()):
+            if not c.execute("SELECT 1 FROM recipe WHERE kind=? AND id=?",(value["kind"],value["id"])).fetchone():
+                raise ValueError("Référence de complément inconnue")
         c.execute("""INSERT INTO bridge_recipe_traits VALUES(?,?,?)
             ON CONFLICT(kind,recipe_id) DO UPDATE SET document=excluded.document""",
                   (kind, recipe_id, json.dumps(traits)))
@@ -155,6 +182,11 @@ def snapshot(path, start, end):
                 seconds = detail.get("timing_source", {}).get("total_time")
                 if type(seconds) in (int, float) and 0 < seconds <= 86400:
                     recipe["traits"]["minutes"] = math.ceil(seconds / 60)
+                active = detail.get("timing_source", {}).get("active_time")
+                if type(active) in (int,float) and 0 < active <= 86400:
+                    recipe["traits"]["active_minutes"] = math.ceil(active / 60)
+                if detail.get("equipment"):
+                    recipe["traits"]["equipment"] = [analytics.norm(item) for item in detail["equipment"] if isinstance(item,str)]
         if analytics.exists(c, "bridge_recipe_traits"):
             for kind, rid, data in c.execute("SELECT * FROM bridge_recipe_traits"):
                 recipe = recipes[kind, rid]
@@ -178,7 +210,24 @@ def snapshot(path, start, end):
         if analytics.exists(c, "bridge_meal_lock"):
             locks = {day: (kind, rid) for day, kind, rid in c.execute(
                 "SELECT * FROM bridge_meal_lock WHERE day BETWEEN ? AND ?", (start, end))}
-        return recipes, history, locks, load_profile(c)
+        profile = load_profile(c)
+        if analytics.exists(c, "bridge_stock"):
+            from family_supply import stocks
+            from family_needs import registry
+            ingredients, aliases, _ = registry(c)
+            confirmed = {x["ingredient_id"] for x in stocks(c) if not x["review_due"] and (
+                x["level"] in ("sufficient", "abundant") or (x["quantity"] or 0)>0 or x["pieces"])}
+            names = {alias for alias, identity in aliases.items() if identity in confirmed}
+            names.update(analytics.norm(ingredients[i]["name"]) for i in confirmed)
+            profile["available_ingredients"] = sorted(names | set(profile.get("available_ingredients",())))
+        persisted = {}
+        if analytics.exists(c, "bridge_selected_meal"):
+            from family_calendar import read_day
+            for (day,) in c.execute("SELECT day FROM bridge_selected_meal WHERE day BETWEEN ? AND ?", (start,end)):
+                state = read_day(c,day)
+                if state["components"] or state["source"] in ("manual","legacy_import"):
+                    persisted[day] = state
+        return recipes, history, locks, profile, persisted
 
 
 def signals(history, start, recipes):
@@ -248,7 +297,7 @@ def generate(path, start_day, days=7):
     if type(days) is not int or not 1 <= days <= 90:
         raise ValueError("Horizon de 1 à 90 jours requis")
     end = (start + dt.timedelta(days=days-1)).isoformat()
-    recipes, history, locks, profile = snapshot(path, start_day, end)
+    recipes, history, locks, profile, persisted = snapshot(path, start_day, end)
     frequency, latest, months, pairs = signals(history, start, recipes)
     scenarios = {}
     for mode, novel_days in MODES.items():
@@ -264,6 +313,16 @@ def generate(path, start_day, days=7):
             key = locks.get(day)
             meal = {"date": day, "context": context.get("kind"), "locked": key is not None,
                     "main": None, "side": None, "warnings": []}
+            existing = persisted.get(day)
+            if existing:
+                meal.update(main=existing["main"],side=existing["side"],components=existing["components"],
+                            preserved=True, warnings=["locked_recipe_conflicts_with_profile"] if existing["lock_conflict"] else [])
+                if existing["main"]:
+                    ref=(existing["main"]["kind"],existing["main"]["id"])
+                    meal["familiar"]=ref in latest
+                    used[ref]+=1
+                meals.append(meal)
+                continue
             if key is None and context.get("kind") not in ("travel", "absence"):
                 candidates = []
                 for ref, recipe in recipes.items():
@@ -323,7 +382,10 @@ def select_scenario(path, start, days, mode, expected_revision):
         for meal in meals:
             current=read_day(c,meal["date"])
             # A saved locked meal retains its entire composition across scenario changes.
-            if current["locked"] and current["main"] and not current["lock_conflict"]:continue
+            if current["components"] or current["source"] in ("manual","legacy_import"):
+                continue
+            if not meal["main"] and not meal["side"]:
+                continue
             main, side = meal["main"] or {}, meal["side"] or {}
             c.execute("""INSERT INTO bridge_selected_meal VALUES(?,?,?,?,?,?)
                 ON CONFLICT(day) DO UPDATE SET mode=excluded.mode, main_kind=excluded.main_kind,

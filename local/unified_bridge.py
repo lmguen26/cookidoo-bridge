@@ -1,13 +1,10 @@
-"""Single loopback server for the existing Cookidoo UI and local family planner.
-
-No remote write on startup, navigation, or import from SQLite. The legacy
-calendar preview/confirmation remains the only remote mutation path.
-"""
+"""Unified family workspace. Cookidoo additions require opt-in and a durable confirmation."""
 import argparse
 import datetime as dt
 import getpass
 import json
 import secrets
+import ssl
 import threading
 import urllib.parse
 import webbrowser
@@ -19,7 +16,17 @@ import analytics_dashboard as analytics
 import family_memory as mem
 import family_analytics as ana
 import family_calendar as calendar
+import family_sync as sync
+import family_access as access
 import calendar_page
+import workspace_pages
+import family_needs as needs
+import family_supply as supply
+import family_cooklang as cooklang
+import family_catalog as catalog
+import family_release
+import family_supper as supper
+import supper_page
 
 HOST="127.0.0.1"
 PORT=8766
@@ -62,6 +69,19 @@ class LocalConnection:
         with self.guard:
             if not self.connected:raise RuntimeError("Connexion Cookidoo requise")
             return self.bridge.run(self.bridge.query(action,args))
+    def confirm_addition(self, day, recipe):
+        with self.guard:
+            if not self.connected:
+                return {"status":"failed"}
+            args = {"date": day, "kind": recipe["kind"], "id": recipe["id"]}
+            try:
+                preview = self.bridge.run(self.bridge.query("calendar_preview", args))
+            except Exception:
+                return {"status":"failed"}
+            if preview["status"] != "ready":
+                return preview
+            return self.bridge.run(self.bridge.query("calendar_confirm", {"confirmation":preview["confirmation"]}))
+
     def close(self):
         with self.guard:
             if self.bridge:self.bridge.close()
@@ -71,7 +91,13 @@ class LocalConnection:
 NAV="""<nav aria-label="Navigation principale" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0">
 <a href="/">Accueil · Scénarios et analytique</a>
 <a href="/explorer">Explorer · Collections · Calendrier</a>
-<a href="/calendar">Calendrier familial SQLite</a>
+<a href="/cooklang">Mes recettes</a>
+<a href="/calendar">Planification</a>
+<a href="/#plan">Scénarios</a>
+<a href="/inventory">Inventaire</a>
+<a href="/shopping">Épicerie</a>
+<a href="/#refresh">Analytique</a>
+<a href="/#settings">Paramètres</a>
 </nav>"""
 CONNECT="""<section style="margin:12px 0;padding:12px;border:1px solid #bacbc1;border-radius:8px">
 <h2>Connexion Cookidoo</h2><p id="connection-state" role="status"></p>
@@ -85,7 +111,7 @@ async function connectionStatus(){
  const state=document.querySelector('#connection-state'),form=document.querySelector('#connection-form');
  try{const r=await fetch('/connection',{headers:{'X-Local-Token':token}});
  if(!r.ok)throw Error('Connexion indisponible');
- const d=await r.json();state.textContent=d.connected?'Cookidoo connecté':'Mode hors ligne — analytique disponible';form.hidden=d.connected;
+ const d=await r.json();state.textContent=d.connected?'Cookidoo connecté':'Mode hors ligne — analytique disponible';form.hidden=d.connected||!canConnect;
  }catch(e){state.textContent=e.message}
 }
 document.querySelector('#connection-form').onsubmit=async e=>{
@@ -146,22 +172,71 @@ async function importSelected(start,end){
  finally{busy=false;calendarPanel.scrollIntoView({block:'nearest'});void drainPhotos()}
 }
 """
-def page_explorer(token):
+HOME_CALENDAR = """<section><h2>Cette semaine</h2><div id="home-week" class="line" aria-live="polite"></div>
+<p><a href="/calendar">Ouvrir la planification</a></p></section>"""
+HOME_JS = """
+(async()=>{
+ const target=$('home-week'),date=new Date();
+ date.setDate(date.getDate()-date.getDay());
+ const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+ const start=iso(date);date.setDate(date.getDate()+6);
+ try{
+  const data=await api('/calendar-local?'+new URLSearchParams({start,end:iso(date)}));
+  for(const item of data.days){const box=el('div',undefined,'kpi');
+   box.append(el('small',item.day),el('div',item.components.map(x=>x.title).join(' · ')||'—'));target.append(box)}
+ }catch(error){target.textContent=error.message}
+})();
+"""
+PLAN_RECIPE_JS = """
+function planRecipe(r){
+ if(busy||batchRunning)return;
+ closeCalendar();calendarPanel.hidden=false;
+ const today=isoLocal(new Date()), date=node('input'), confirm=node('button','Ajouter au plan SQLite'), info=node('p');
+ date.type='date';date.value=today;date.min=today;date.max=shiftDate(today,90);
+ date.setAttribute('aria-label','Jour du repas');
+ calendarPanel.append(node('h3',r.name),date,confirm,info);
+ confirm.onclick=async()=>{
+  confirm.disabled=true;
+  try{
+   const args=new URLSearchParams({start:date.value,end:date.value});
+   const opts={headers:{'X-Local-Token':token}};
+   const response=await fetch('/calendar-local?'+args,opts);
+   if(!response.ok)throw Error('Calendrier indisponible');
+   const [day]=(await response.json()).days;
+   const item={kind:r.kind||'official',id:r.id,title:r.name};
+   if(day.components.some(x=>x.kind===item.kind&&x.id===item.id))throw Error('Préparation déjà planifiée');
+   opts.method='POST';opts.headers['Content-Type']='application/json';
+   opts.body=JSON.stringify({day:day.day,etag:day.etag,components:[...day.components,item],locked:false});
+   const result=await fetch('/calendar-edit',opts);
+   if(!result.ok)throw Error((await result.json()).error||'Calendrier indisponible');
+   info.textContent='Préparation enregistrée dans SQLite.';
+  }catch(error){info.textContent=error.message;confirm.disabled=false}
+ };
+}
+"""
+def page_explorer(token,admin=True):
     page=legacy.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token))
-    page=page.replace("V0.6.4.3 · session locale","V0.6.6.2 · Explorer")
+    page=page.replace("V0.6.4.3 · session locale","V0.8.0 · Explorer")
     page=page.replace("</header>","</header>"+NAV+CONNECT,1)
     page=page.replace("nav.append(compareWeek,compareAll,syncWeek,syncAll);",
-        "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan,compareWeek,compareAll,syncWeek,syncAll);",1)
-    return page.replace("journalRender();\nvoid showWeek(isoLocal(new Date()));","journalRender();\n"+IMPORT_JS+CONNECT_JS+"void showWeek(isoLocal(new Date()));",1)
+        "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan);",1)
+    page=page.replace("bar.append(choose,b,plan);","const direct=node('button','Planifier dans SQLite');direct.onclick=()=>planRecipe(r);bar.append(choose,b,direct);")
+    return page.replace("journalRender();\nvoid showWeek(isoLocal(new Date()));","journalRender();\n"+IMPORT_JS+PLAN_RECIPE_JS+("const canConnect="+json.dumps(admin)+";")+CONNECT_JS+"void showWeek(isoLocal(new Date()));",1)
 
-def handler(path,connection,port,token):
-    base=analytics.handler(path,port,token=token)
-    origin=f"http://{HOST}:{port}"
-    actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare"}
+def handler(path,connection,port,token,https_host=None,enable_sync=False):
+    base=analytics.handler(path,port,token=token,https_host=https_host)
+    page_token = "" if https_host else token
+    views = {"/inventory":"inventory","/shopping":"shopping","/cooklang":"cooklang"}
+    get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document","/supper-week","/supper-recipe"}
+    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich"}
+    admin_routes = {"/ingredients","/cook-import","/cook-approval"}
+    actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare","discover"}
     class Handler(base):
         def authorized(self):
-            supplied=self.headers.get("X-Local-Token","")
-            return self.allowed() and supplied.isascii() and secrets.compare_digest(supplied,token)
+            return self.allowed() and bool(self.role())
+        def sync_owner(self):
+            return access.digest(self.session() or "") if https_host else "loopback"
+
         def html_page(self,page):
             # Only these existing allowlisted Cookidoo image origins are enabled.
             raw=page.encode("utf-8")
@@ -174,52 +249,116 @@ def handler(path,connection,port,token):
             self.send_header("Referrer-Policy","no-referrer");self.end_headers();self.wfile.write(raw)
         def do_GET(self):
             route=urllib.parse.urlsplit(self.path)
-            if route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates"):
+            if route.path not in views and route.path not in get_routes and route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates","/sync-journal"):
                 return super().do_GET()
             if not self.allowed():
                 self.result({"error":"forbidden"},403);return
+            if https_host and not self.role() and (route.path in views or route.path in ("/", "/explorer", "/calendar")):
+                self.html_page(analytics.LOGIN)
+                return
+            if route.path in views:
+                self.html_page(workspace_pages.render(views[route.path],NAV,page_token,not https_host or self.role()=="admin"))
+                return
             if route.path=="/":
-                page=analytics.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token)).replace("RIGHTS_PLACEHOLDER",json.dumps({"admin":True,"mobile":False}))
-                page=page.replace("V0.6.6 ·","V0.6.6.2 ·",1).replace("</header>","</header>"+NAV,1)
+                page=analytics.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(page_token)).replace("RIGHTS_PLACEHOLDER",json.dumps({"admin":not https_host or self.role()=="admin","mobile":bool(https_host)}))
+                page=page.replace("V0.6.6 ·","V0.8.0 ·",1).replace("</header>","</header>"+NAV,1)
+                begin = page.index('<section><h2>Scénarios</h2>')
+                end = page.index('<section id="settings"',begin)
+                page = page[:begin]+HOME_CALENDAR+supper_page.PANEL+page[end:]
+                begin = page.index("async function plan(){")
+                end = page.index("$('logout').hidden",begin)
+                page = page[:begin]+page[end:]
+                page=page.replace("</script>",HOME_JS+"\n"+supper_page.SCRIPT+"</script>",1)
                 self.html_page(page);return
             if route.path=="/explorer":
-                self.html_page(page_explorer(token));return
+                self.html_page(page_explorer(page_token,not https_host or self.role()=="admin"));return
             if route.path=="/calendar":
-                self.html_page(calendar_page.PAGE.replace("NAV_PLACEHOLDER",NAV).replace("TOKEN_PLACEHOLDER",json.dumps(token)));return
+                self.html_page(calendar_page.PAGE.replace("NAV_PLACEHOLDER",NAV).replace("TOKEN_PLACEHOLDER",json.dumps(page_token)));return
             if not self.authorized():
-                self.result({"error":"forbidden"},403);return
+                self.result({"error":"forbidden"},401 if https_host else 403);return
             if route.path=="/connection":
                 self.result({"connected":connection.connected});return
             try:
                 q=urllib.parse.parse_qs(route.query)
-                if route.path=="/calendar-local":self.result(calendar.read(path,q["start"][0],q["end"][0]))
+                if route.path in get_routes:
+                    if route.path=="/supper-week":
+                        data=supper.week(path,q["start"][0],int(q.get("rotation",["0"])[0]))
+                    elif route.path=="/supper-recipe":
+                        data=supper.recipe_card(path,q["kind"][0],q["id"][0])
+                    elif route.path=="/inventory-data":
+                        data=supply.inventory(path)
+                    elif route.path=="/supply":
+                        data=supply.supply(path,q["start"][0],int(q["days"][0]))
+                    elif route.path=="/cook-documents":
+                        data=cooklang.listing(path)
+                    else:
+                        data=cooklang.view(path,q["id"][0],int(q["version"][0]))
+                    self.result(data);return
+                if route.path=="/sync-journal":self.result(sync.journal(path,q["start"][0],q["end"][0]))
+                elif route.path=="/calendar-local":self.result(calendar.read(path,q["start"][0],q["end"][0]))
                 elif route.path=="/calendar-candidates":self.result(calendar.candidates(path,q.get("q",[""])[0]))
                 else:self.result(selected_refs(path,q["start"][0],q["end"][0]))
             except Exception:self.result({"error":"Période invalide"},400)
         def do_POST(self):
-            if self.path not in ("/connect","/calendar-edit") and not self.path.startswith("/api/"):
+            sync_routes = {"/sync-preview", "/sync-confirm", "/sync-reconcile"}
+            if self.path not in ("/connect","/calendar-edit") and self.path not in sync_routes and self.path not in post_routes and not self.path.startswith("/api/"):
                 return super().do_POST()
             if not self.authorized():
                 self.result({"error":"forbidden"},403);return
             try:
                 n=int(self.headers.get("Content-Length",0))
-                if not 0<n<=4096 or self.headers.get_content_type()!="application/json":raise ValueError()
+                limit = 1024*1024 if self.path=="/cook-import" else 32768 if self.path in post_routes or self.path=="/calendar-edit" else 4096
+                if not 0<n<=limit or self.headers.get_content_type()!="application/json":raise ValueError()
                 args=json.loads(self.rfile.read(n))
                 if not isinstance(args,dict):raise ValueError()
+                if self.path in post_routes:
+                    if self.path in admin_routes and self.role()!="admin":
+                        self.result({"error":"forbidden"},403);return
+                    if self.path=="/supper-confirm":
+                        self.result(supper.confirm(path,args["start"],args["revisions"]));return
+                    if self.path=="/supper-move":
+                        self.result(calendar.move(path,args["day"],args["etag"],args["destination"],args["destination_etag"]));return
+                    if self.path=="/supper-enrich":
+                        self.result(supper.refresh_card(path,connection,args["kind"],args["id"]));return
+                    endpoint={"/ingredients":needs.save_ingredient,"/inventory":supply.save_stock,
+                              "/shopping-item":supply.save_item,"/cook-import":cooklang.ingest,
+                              "/cook-approval":cooklang.approval}[self.path]
+                    data=args["documents"] if self.path=="/cook-import" else args
+                    self.result(endpoint(path,data));return
+                if self.path in sync_routes:
+                    if self.role() != "admin" or self.path == "/sync-confirm" and not enable_sync:
+                        self.result({"error":"Synchronisation non autorisée."},403);return
+                    owner = self.sync_owner()
+                    if self.path == "/sync-preview":
+                        data = sync.preview(path,connection,args["day"],owner)
+                        data["can_confirm"] = enable_sync and data["status"] == "pending"
+                    elif self.path == "/sync-confirm":
+                        data = sync.confirm(path,connection,args["id"],owner)
+                    else:
+                        data = sync.reconcile(path,connection,args["id"],owner)
+                    self.result(data);return
                 if self.path=="/calendar-edit":
-                    self.result(calendar.edit(path,args["day"],args["etag"],args.get("main"),args.get("side"),args["locked"],args.get("source","manual")));return
+                    self.result(calendar.edit(path,args["day"],args["etag"],args.get("main"),args.get("side"),args["locked"],args.get("source","manual"),args.get("components")));return
                 if self.path=="/connect":
+                    if self.role()!="admin":
+                        self.result({"error":"forbidden"},403);return
                     email,password=args.get("email"),args.get("password")
                     if not isinstance(email,str) or not 1<=len(email)<=320 or not isinstance(password,str) or not 1<=len(password)<=1024:raise ValueError()
                     connection.connect(email,password)
                     self.result({"connected":True});return
                 action=self.path.removeprefix("/api/")
                 if action not in actions:raise ValueError()
+                if action in {"calendar_preview","calendar_confirm"}:
+                    self.result({"error":"Utiliser la synchronisation du calendrier SQLite."},403);return
                 if not connection.connected:
                     self.result({"error":"Connecter Cookidoo pour utiliser cette fonction."},409);return
-                self.result(connection.run(action,args))
+                result=connection.run(action,args)
+                catalog.remember_browsed(path,action,result)
+                self.result(result)
             except calendar.Conflict as e:
                 self.result({"error":str(e)},409)
+            except ValueError as e:
+                self.result({"error":str(e) if self.path in post_routes else "Requête invalide"},400)
             except Exception as e:
                 self.result({"error":"Échec : "+legacy.diagnostic(e)},400)
     return Handler
@@ -228,17 +367,44 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--db",type=Path,default=mem.default_path())
     p.add_argument("--no-browser",action="store_true")
+    p.add_argument("--prepare-only",action="store_true",
+                   help="Sauvegarder et migrer SQLite, puis quitter")
     p.add_argument("--login",action="store_true",help="Connexion préalable facultative dans le terminal")
+    p.add_argument("--listen",default=HOST)
+    p.add_argument("--rebuild-cooklang-index",action="store_true",
+                   help="Recalculer l’index depuis les documents .cook, puis quitter")
+    p.add_argument("--enable-cookidoo-sync",action="store_true",help="Autoriser les ajouts après confirmation explicite")
+    p.add_argument("--port",type=int,default=PORT)
+    p.add_argument("--https-host")
+    p.add_argument("--cert",type=Path)
+    p.add_argument("--key",type=Path)
     a=p.parse_args()
-    mem.verify(a.db)
+    tls=None
+    if a.listen!=HOST or a.https_host or a.cert or a.key:
+        if not a.https_host or not a.cert or not a.key:
+            p.error("Accès hors boucle locale : hôte, certificat et clé TLS requis.")
+        tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version=ssl.TLSVersion.TLSv1_2
+        tls.load_cert_chain(a.cert,a.key)
+    backup = family_release.prepare(a.db)
+    if backup:
+        print("Sauvegarde SQLite vérifiée :",backup,flush=True)
+    if a.rebuild_cooklang_index:
+        print("Versions Cooklang réindexées :",cooklang.rebuild(a.db),flush=True)
+        return
+    if a.prepare_only:
+        print("Migrations et intégrité SQLite vérifiées.",flush=True)
+        return
     connection=LocalConnection()
     token=secrets.token_urlsafe(32)
     try:
         if a.login:
             connection.connect(input("Courriel Cookidoo : ").strip(),getpass.getpass("Mot de passe Cookidoo : "))
-        with ThreadingHTTPServer((HOST,PORT),handler(a.db,connection,PORT,token)) as server:
-            print(f"Cookidoo Bridge V0.6.6.2 : http://{HOST}:{PORT}/",flush=True)
-            if not a.no_browser:webbrowser.open(f"http://{HOST}:{PORT}/")
+        factory=lambda port:handler(a.db,connection,port,token,a.https_host,a.enable_cookidoo_sync)
+        with analytics.dashboard_server(a.db,a.listen,a.port,a.https_host,tls,factory) as server:
+            url=f"{'https' if tls else 'http'}://{a.https_host or HOST}:{server.server_port}/"
+            print(f"Cookidoo Bridge : {url}",flush=True)
+            if not a.no_browser:webbrowser.open(url)
             server.serve_forever()
     except KeyboardInterrupt:pass
     finally:connection.close()

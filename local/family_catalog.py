@@ -188,3 +188,76 @@ def detail_progress(path):
         if c.execute("SELECT 1 FROM sqlite_master WHERE name='bridge_recipe_detail'").fetchone():
             cached, errors = c.execute("""SELECT count(payload),count(error) FROM bridge_recipe_detail""").fetchone()
     return {"eligible": eligible, "cached": cached, "without_cache": eligible - cached, "errors": errors}
+
+
+def remember_browsed(path, action, payload):
+    """Index bounded references returned by the existing explorer; no additional API call."""
+    rows, detail = [], None
+    if action == "search":
+        rows = [dict(r,kind="official",title=r.get("name")) for r in payload.get("recipes",[])[:20]]
+    elif action in ("collections","managed"):
+        rows = [dict(r,kind="official",title=r.get("name"))
+                for group in payload.get("items",[]) for r in group.get("recipes",[])][:500]
+    elif action == "created":
+        rows = [{**r,"kind":"created","id":r.get("id"),"title":r.get("name") or r.get("title")}
+                for r in payload.get("items",[])[:500] if isinstance(r,dict)]
+    elif action == "discover":
+        rows = payload.get("recipes",[])[:20]
+    elif action == "details":
+        ref = payload.get("recipe")
+        if isinstance(ref,dict) and ref.get("title"):
+            rows = [ref]
+            raw = payload.get("data",{})
+            detail = {**ref,"timing_source":{key:raw[key] for key in ("total_time","active_time","preparation_time")
+                                           if key in raw},
+                      "equipment":raw.get("tools") or [],
+                      "source_observed_at":mem.utc()}
+            if (ref.get("kind")=="created" and isinstance(raw.get("unit_text"),str)
+                and raw["unit_text"].strip().casefold() in ("portion","portions","serving","servings")
+                and type(raw.get("serving_size")) is int and 1<=raw["serving_size"]<=100):
+                detail["servings"]=raw["serving_size"]
+    valid = []
+    for row in rows:
+        try:
+            mem.recipe_value(row)
+            valid.append(row)
+        except ValueError:
+            continue
+    if not valid:
+        return
+    with mem.write(path) as c:
+        for row in valid:
+            mem.upsert_recipe(c,row)
+        if not detail and action in ("search","collections","managed","created"):
+            from local_cookidoo import media
+            migrate(c,2,DETAIL_SCHEMA)
+            for row in valid:
+                assets = media(row)
+                if not any(assets.values()):
+                    continue
+                starter = {"kind":row["kind"],"id":row["id"],"source":"cookidoo_listing",**assets}
+                previous=c.execute("SELECT payload FROM bridge_recipe_detail WHERE kind=? AND recipe_id=?",
+                                   (row["kind"],row["id"])).fetchone()
+                if previous and previous[0]:
+                    current=json.loads(previous[0])
+                    additions={key:value for key,value in assets.items() if value and not current.get(key)}
+                    if additions:
+                        c.execute("UPDATE bridge_recipe_detail SET payload=? WHERE kind=? AND recipe_id=?",
+                                  (json.dumps({**current,**additions}),row["kind"],row["id"]))
+                elif not previous:
+                    c.execute("INSERT INTO bridge_recipe_detail VALUES(?,?,?,?,?,NULL)",
+                              (row["kind"],row["id"],json.dumps(starter),mem.utc(),mem.utc()))
+        if detail:
+            migrate(c,2,DETAIL_SCHEMA)
+            prior=c.execute("SELECT payload FROM bridge_recipe_detail WHERE kind=? AND recipe_id=?",
+                            (detail["kind"],detail["id"])).fetchone()
+            if prior and prior[0]:
+                previous=json.loads(prior[0])
+                for key in ("image","url"):
+                    if not detail.get(key) and previous.get(key):
+                        detail[key]=previous[key]
+            refresh=(dt.datetime.now(dt.timezone.utc)+dt.timedelta(days=30)).isoformat()
+            c.execute("""INSERT INTO bridge_recipe_detail VALUES(?,?,?,?,?,NULL)
+                ON CONFLICT(kind,recipe_id) DO UPDATE SET payload=excluded.payload,
+                fetched_at=excluded.fetched_at,next_attempt=excluded.next_attempt,error=NULL""",
+                (detail["kind"],detail["id"],json.dumps(detail,ensure_ascii=False,allow_nan=False),mem.utc(),refresh))

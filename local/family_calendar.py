@@ -1,6 +1,7 @@
 """Shared local calendar, using existing selected-meal and lock tables as authority.
 No remote writes. Day revision protects edits from another client.
 """
+from contextlib import nullcontext
 import datetime as dt
 import hashlib
 import json
@@ -13,6 +14,25 @@ SCHEMA=("""CREATE TABLE bridge_calendar_edit(
     day TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision>0),
     source TEXT NOT NULL CHECK(source IN ('manual','scenario','legacy_import')),
     updated_at TEXT NOT NULL) STRICT""",)
+
+COMPONENT_SCHEMA = ("""CREATE TABLE bridge_meal_component(
+    day TEXT NOT NULL REFERENCES bridge_selected_meal(day) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 11),
+    kind TEXT NOT NULL, recipe_id TEXT NOT NULL,
+    portions INTEGER CHECK(portions BETWEEN 1 AND 100),
+    PRIMARY KEY(day,position), UNIQUE(day,kind,recipe_id),
+    FOREIGN KEY(kind,recipe_id) REFERENCES recipe(kind,id)) STRICT""",)
+
+
+def components(c, day, main, side):
+    if ana.exists(c, "bridge_meal_component"):
+        rows = [dict(row) for row in c.execute("""SELECT r.kind,r.id,r.title,x.portions
+             FROM bridge_meal_component x JOIN recipe r ON r.kind=x.kind AND r.id=x.recipe_id
+             WHERE x.day=? ORDER BY x.position""", (day,))]
+        if rows:
+            return rows
+    return [dict(ref, portions=None) for ref in (main, side) if ref]
+
 
 def range_dates(start,end):
     a,b=dt.date.fromisoformat(mem.day_value(start)),dt.date.fromisoformat(mem.day_value(end))
@@ -46,8 +66,17 @@ def read_day(c,day):
     result={"day":day,"main":main,"side":side,"locked":locked,"mode":meal["mode"] if meal else None,
             "source":edit["source"] if edit else "scenario" if meal else None,
             "revision":edit["revision"] if edit else 0}
+    result["components"] = components(c, day, main, side)
+    known = c.execute("SELECT observed_at FROM calendar_day WHERE day=?", (day,)).fetchone()
+    rows = c.execute("""SELECT r.kind,r.id,r.title FROM planned p JOIN recipe r
+        ON r.kind=p.kind AND r.id=p.recipe_id WHERE p.day=? ORDER BY r.kind,r.id""", (day,))
+    result["observed"] = {"known": bool(known), "at": known[0] if known else None,
+                          "recipes": [dict(row) for row in rows]}
     result["lock_conflict"]=bool(locked and (not main or (main["kind"],main["id"])!=(locked["kind"],locked["id"])))
-    result["etag"]=hashlib.sha256(json.dumps(result,sort_keys=True).encode()).hexdigest()
+    lock_key = (locked["kind"],locked["id"]) if locked else None
+    revision = {"day":day,"lock":lock_key,"revision":result["revision"],"mode":result["mode"],
+                "components":[(r["kind"],r["id"],r.get("portions")) for r in result["components"]]}
+    result["etag"]=hashlib.sha256(json.dumps(revision,sort_keys=True).encode()).hexdigest()
     return result
 
 def read(path,start,end):
@@ -63,7 +92,7 @@ def editable(day):
         raise ValueError("Date hors horizon modifiable")
     return day
 
-def edit(path,day,etag,main,side,locked,source="manual"):
+def edit(path,day,etag,main,side,locked,source="manual",preparations=None,*,connection=None):
     from family_planner import PROFILE_SCHEMA,CHOICE_SCHEMA
     day=editable(day)
     if type(locked) is not bool or not isinstance(etag,str) or source not in ("manual","legacy_import"):raise ValueError("Modification invalide")
@@ -71,13 +100,29 @@ def edit(path,day,etag,main,side,locked,source="manual"):
         if r is not None:
             mem.recipe_value(r)
     if side is not None and (main is None or (main["kind"],main["id"])==(side["kind"],side["id"])):raise ValueError("Composition invalide")
+    if preparations is not None:
+        if not isinstance(preparations,list) or len(preparations)>12:
+            raise ValueError("Maximum de 12 préparations")
+        keys = []
+        for ref in preparations:
+            keys.append(mem.recipe_value(ref)[:2])
+            portions = ref.get("portions")
+            if portions is not None and (type(portions) is not int or not 1<=portions<=100):
+                raise ValueError("Portions invalides")
+        if len(keys)!=len(set(keys)):
+            raise ValueError("Préparations dupliquées")
+        main,side=(preparations+[None,None])[:2]
     if locked and main is None:raise ValueError("Verrou sans plat")
-    with mem.write(path) as c:
+    with (mem.write(path) if connection is None else nullcontext(connection)) as c:
         current=read_day(c,day)
         if current["etag"]!=etag:raise Conflict("Le calendrier a changé; actualiser")
         # Locked meal must be explicitly unlocked first; even side changes blocked.
         if current["locked"]:
-            if locked or main!=current["main"] or side!=current["side"]:raise Conflict("Déverrouiller avant modification")
+            def identities(items):
+                return [(item["kind"],item["id"],item.get("portions")) if item else None for item in items]
+            unchanged = (identities(preparations) == identities(current["components"])) if preparations is not None else (
+                identities([main,side]) == identities([current["main"],current["side"]]))
+            if locked or not unchanged:raise Conflict("Déverrouiller avant modification")
             c.execute("DELETE FROM bridge_meal_lock WHERE day=?",(day,))
             touch(c,day,source)
             return read_day(c,day)
@@ -95,9 +140,38 @@ def edit(path,day,etag,main,side,locked,source="manual"):
         c.execute("""INSERT INTO bridge_selected_meal VALUES(?,?,?,?,?,?)
             ON CONFLICT(day) DO UPDATE SET main_kind=excluded.main_kind,main_id=excluded.main_id,
             side_kind=excluded.side_kind,side_id=excluded.side_id""",(day,mode,mk,mi,sk,si))
+        migrate(c,7,COMPONENT_SCHEMA)
+        if preparations is None:
+            old = current["components"]
+            if main == current["main"] and side == current["side"]:
+                preparations = old
+            elif len(old)>2:
+                raise Conflict("Utiliser l’éditeur de composition complète")
+            else:
+                preparations = [r for r in (main,side) if r]
+        c.execute("DELETE FROM bridge_meal_component WHERE day=?", (day,))
+        for position, ref in enumerate(preparations):
+            kind,rid=key(ref)
+            c.execute("INSERT INTO bridge_meal_component VALUES(?,?,?,?,?)",
+                      (day,position,kind,rid,ref.get("portions")))
         if locked:c.execute("INSERT INTO bridge_meal_lock VALUES(?,?,?)",(day,mk,mi))
         touch(c,day,source)
         return read_day(c,day)
+
+def move(path, day, etag, destination, destination_etag):
+    day, destination = editable(day), editable(destination)
+    if day == destination:
+        raise ValueError("Choisir une autre date")
+    with mem.write(path) as c:
+        origin, target = read_day(c,day), read_day(c,destination)
+        if origin["etag"] != etag or target["etag"] != destination_etag:
+            raise Conflict("Le calendrier a changé; actualiser")
+        if origin["locked"] or target["locked"] or target["components"] or not origin["components"]:
+            raise Conflict("Choisir un souper déverrouillé et une date libre")
+        edit(path,destination,destination_etag,None,None,False,preparations=origin["components"],connection=c)
+        edit(path,day,etag,None,None,False,preparations=[],connection=c)
+    return {"day":day,"destination":destination}
+
 
 class Conflict(ValueError):pass
 

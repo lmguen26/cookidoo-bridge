@@ -72,10 +72,12 @@ async function plan(){
    const box=el('details');box.open=mode==='continuity';box.append(el('summary',modes[mode]));
    table(box,['Date','Repas','Action'],meals.map(m=>{
     const cell=el('div');cell.append(el('strong',m.main?.title??'—'));
-    if(m.side)cell.append(el('p',m.side.title+' (association historique)'));
+    if(m.preserved){for(const item of (m.components||[]).slice(1))cell.append(el('p',item.title));
+     cell.append(el('small','Repas existant conservé'));
+    }else if(m.side)cell.append(el('p',m.side.title+' (association historique)'));
     for(const warning of m.warnings)cell.append(el('p',warnings[warning]??warning));
     const button=el('button',m.locked?'Déverrouiller':'Verrouiller','secondary');
-    button.type='button';button.disabled=!m.main;button.onclick=async()=>{
+    button.type='button';button.disabled=!m.main||(m.preserved&&!m.locked);button.onclick=async()=>{
      button.disabled=true;
      try{await api('/meal-lock',{day:m.date,...(m.locked?{}:{kind:m.main.kind,id:m.main.id})});await plan()}
      catch(e){status.textContent=e.message;button.disabled=false}
@@ -264,7 +266,7 @@ def handler(path, port=PORT, token=TOKEN, https_host=None):
                 self.result({"error":"invalid_request_or_database"},400)
     return Handler
 
-def dashboard_server(path, listen, port, https_host=None, tls=None):
+def dashboard_server(path, listen, port, https_host=None, tls=None, handler_factory=None):
     if (https_host is None) != (tls is None) or (listen != HOST and tls is None):
         raise ValueError("HTTPS requis hors boucle locale")
     class DashboardServer(ThreadingHTTPServer):
@@ -275,8 +277,9 @@ def dashboard_server(path, listen, port, https_host=None, tls=None):
                 socket = tls.wrap_socket(socket, server_side=True, do_handshake_on_connect=False)
             return socket, address
 
-    server = DashboardServer((listen, port), handler(path, port, https_host=https_host))
-    server.RequestHandlerClass = handler(path, server.server_port, https_host=https_host)
+    factory = handler_factory or (lambda p: handler(path, p, https_host=https_host))
+    server = DashboardServer((listen, port), factory(port))
+    server.RequestHandlerClass = factory(server.server_port)
     return server
 
 

@@ -15,3 +15,5 @@ __pycache__/
 
 *.backfill.json
 *.backfill.json.*
+
+.bridge-tools/

@@ -57,3 +57,22 @@ class CalendarTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.edit(None,r(1))
         with self.assertRaises(ValueError):self.edit(r(1),r(1))
         with self.assertRaises(ValueError):cal.edit(self.path,"2020-01-01","",r(1),None,False)
+
+    def test_many_components_survive_scenario_and_restore(self):
+        initial = self.state()
+        prepared = [dict(r(i), portions=i) for i in range(1,5)]
+        saved = cal.edit(self.path,self.day,initial["etag"],None,None,False,preparations=prepared)
+        self.assertEqual(saved["components"],prepared)
+        data=planner.generate(self.path,self.day,7)
+        planner.select_scenario(self.path,self.day,7,"balance",data["revisions"]["balance"])
+        self.assertEqual(self.state()["components"],prepared)
+        copy=mem.backup(self.path,self.path.with_name("multi.sqlite3"))
+        self.assertEqual(cal.read(copy,self.day,self.day),cal.read(self.path,self.day,self.day))
+
+    def test_observations_do_not_replace_local_selection(self):
+        saved = self.edit(r(1))
+        mem.import_calendar(self.path, {"days":[{"date":self.day,"known":True,"entries":[r(2)]}]}, [self.day])
+        state = self.state()
+        self.assertEqual(state["main"],r(1))
+        self.assertEqual(state["observed"]["recipes"],[r(2)])
+        self.assertEqual(state["etag"],saved["etag"])

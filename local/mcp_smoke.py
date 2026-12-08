@@ -32,15 +32,17 @@ async def qualify(db):
             await session.initialize()
             tools=await session.list_tools()
             names=sorted(t.name for t in tools.tools)
-            assert names==sorted(["capabilities","search_recipes","list_collections","list_created_recipes","get_recipe_details","get_planned_calendar","get_cooking_history","get_recipe_interactions","get_family_memory_summary","get_family_memory_context","get_family_analytics","discover_cookidoo","generate_family_scenarios"]),names
+            assert names==sorted(["capabilities","search_recipes","list_collections","list_created_recipes","get_recipe_details","get_planned_calendar","get_cooking_history","get_recipe_interactions","get_family_memory_summary","get_family_memory_context","get_family_analytics","discover_cookidoo","generate_family_scenarios","get_local_calendar","get_local_inventory","get_local_ingredient_needs","get_local_recipe_versions","get_local_cooklang_recipe"]),names
             result=await session.call_tool("capabilities",{})
-            assert response_data(result)["version"] == "0.6.6.2"
+            assert response_data(result)["version"] == "0.8.0"
             scenarios = response_data(await session.call_tool(
                 "generate_family_scenarios", {"start_date": "2026-01-04", "days": 30}
             ))
             assert set(scenarios["scenarios"]) == {"continuity", "balance", "discovery"}
             assert all(len(days) == 30 and days[0]["main"]["id"] == "r1"
                        for days in scenarios["scenarios"].values())
+            local = response_data(await session.call_tool("get_local_inventory",{}))
+            assert local == {"ingredients":[],"stock":[]}
             print("MCP tools:",", ".join(names))
             print("Capabilities:",json.dumps(result.structuredContent or [c.model_dump() for c in result.content],ensure_ascii=False))
             print("PASS: MCP stdio discovery and local 30-day scenarios.")
