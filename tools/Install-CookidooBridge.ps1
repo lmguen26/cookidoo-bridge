@@ -4,7 +4,7 @@ param(
     [switch]$NoLaunch
 )
 $ErrorActionPreference = 'Stop'
-$branch = 'fix/bridge-v0811-weekly-recovery'
+$branch = 'feat/bridge-v082-cookidough'
 $repo = 'https://github.com/lmguen26/cookidoo-bridge.git'
 if (-not (Test-Path -LiteralPath $InstallDir)) {
     git clone --branch $branch --single-branch $repo $InstallDir
@@ -16,7 +16,7 @@ if (-not (Test-Path -LiteralPath $InstallDir)) {
     if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Le dossier de travail contient des modifications locales.' }
     $current = git -C $InstallDir branch --show-current
     if ($LASTEXITCODE -ne 0) { throw 'Impossible de lire la branche active.' }
-    if ($current -in @('feat/bridge-v080', 'feat/bridge-v081-ux-redesign')) {
+    if ($current -in @('feat/bridge-v080', 'feat/bridge-v081-ux-redesign', 'fix/bridge-v0811-weekly-recovery', 'fix/bridge-v0812-scenario-regeneration')) {
         git -C $InstallDir fetch origin "${branch}:refs/remotes/origin/$branch"
         if ($LASTEXITCODE -ne 0) { throw 'Echec du telechargement de la nouvelle branche.' }
         git -C $InstallDir merge-base --is-ancestor HEAD "origin/$branch"
@@ -40,6 +40,18 @@ if ($LASTEXITCODE -ne 0) { throw 'Echec de l installation des dependances.' }
 $binaryDir = Join-Path $InstallDir '.bridge-tools'
 & (Join-Path $InstallDir 'tools\Install-CookCLI.ps1') -Destination $binaryDir
 $env:COOKCLI = Join-Path $binaryDir 'cook.exe'
+$upstream = Join-Path $binaryDir 'cookidough'
+$pin = 'd1fc3b27cd428d8c694bcb60e918423dc7134012'
+if (-not (Test-Path (Join-Path $upstream '.git'))) {
+    git clone https://github.com/Poket-Jony/cookidough-mcp.git $upstream
+    if ($LASTEXITCODE -ne 0) { throw 'Echec du telechargement Cookidough.' }
+}
+git -C $upstream checkout --detach $pin
+if ($LASTEXITCODE -ne 0) { throw 'Echec du checkout Cookidough.' }
+& $python -m pip install 'pydantic>=2.7' 'pydantic-settings>=2.4' 'recipe-scrapers>=15'
+if ($LASTEXITCODE -ne 0) { throw 'Echec des dependances Cookidough.' }
+& $python -m pip check
+if ($LASTEXITCODE -ne 0) { throw 'Dependances incompatibles.' }
 & $python (Join-Path $InstallDir 'local\unified_bridge.py') --db $Database --prepare-only
 if ($LASTEXITCODE -ne 0) { throw 'Sauvegarde ou migration SQLite en echec.' }
 if (-not $NoLaunch) { & (Join-Path $InstallDir 'tools\Start-CookidooBridge.ps1') -Database $Database }
