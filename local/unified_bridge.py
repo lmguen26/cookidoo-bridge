@@ -28,6 +28,8 @@ import family_release
 import family_supper as supper
 import supper_page
 import bridge_ui
+import recipe_workspace
+import more_workspace
 
 HOST="127.0.0.1"
 PORT=8766
@@ -213,9 +215,9 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
     base=analytics.handler(path,port,token=token,https_host=https_host)
     page_token = "" if https_host else token
     views = {"/inventory":"inventory","/shopping":"shopping","/cooklang":"cooklang"}
-    get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document","/supper-week","/supper-recipe"}
-    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich"}
-    admin_routes = {"/ingredients","/cook-import","/cook-approval"}
+    get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document","/supper-week","/supper-recipe","/account-list"}
+    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich","/account-revoke"}
+    admin_routes = {"/ingredients","/cook-import","/cook-approval","/account-revoke"}
     actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare","discover"}
     class Handler(base):
         def authorized(self):
@@ -241,11 +243,11 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 kind, text = bridge_ui.asset(route.path)
                 self.respond(200,text,kind)
                 return
-            if route.path not in views and route.path not in get_routes and route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates","/sync-journal"):
+            if route.path not in views and route.path not in get_routes and route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates","/sync-journal","/plus","/plus/analytique"):
                 return super().do_GET()
             if not self.allowed():
                 self.result({"error":"forbidden"},403);return
-            if https_host and not self.role() and (route.path in views or route.path in ("/", "/explorer", "/calendar")):
+            if https_host and not self.role() and (route.path in views or route.path in ("/", "/explorer", "/calendar", "/plus", "/plus/analytique")):
                 self.html_page(analytics.LOGIN)
                 return
             if route.path in views:
@@ -253,8 +255,15 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 return
             if route.path=="/":
                 self.html_page(bridge_ui.page("Ma semaine","week",page_token,supper_page.PANEL,supper_page.SCRIPT));return
+            if route.path in ("/plus","/plus/analytique"):
+                render = more_workspace.overview if route.path=="/plus" else more_workspace.analytical
+                self.html_page(render(page_token,not https_host or self.role()=="admin",bool(https_host)));return
             if route.path=="/explorer":
-                self.html_page(page_explorer(page_token,not https_host or self.role()=="admin"));return
+                if urllib.parse.parse_qs(route.query).get("historique")==["1"]:
+                    page=page_explorer(page_token,not https_host or self.role()=="admin")
+                else:
+                    page=bridge_ui.page("Recettes","recipes",page_token,recipe_workspace.CONTENT,recipe_workspace.SCRIPT)
+                self.html_page(page);return
             if route.path=="/calendar":
                 self.html_page(calendar_page.PAGE.replace("NAV_PLACEHOLDER",NAV).replace("TOKEN_PLACEHOLDER",json.dumps(page_token)));return
             if not self.authorized():
@@ -264,7 +273,12 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             try:
                 q=urllib.parse.parse_qs(route.query)
                 if route.path in get_routes:
-                    if route.path=="/supper-week":
+                    if route.path=="/account-list":
+                        if self.role()!="admin":
+                            self.result({"error":"forbidden"},403);return
+                        with mem.connection(path,True) as c:
+                            data=[dict(row) for row in c.execute("SELECT name,role FROM bridge_account ORDER BY name")] if ana.exists(c,"bridge_account") else []
+                    elif route.path=="/supper-week":
                         data=supper.week(path,q["start"][0],int(q.get("rotation",["0"])[0]))
                     elif route.path=="/supper-recipe":
                         data=supper.recipe_card(path,q["kind"][0],q["id"][0])
@@ -297,6 +311,8 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 if self.path in post_routes:
                     if self.path in admin_routes and self.role()!="admin":
                         self.result({"error":"forbidden"},403);return
+                    if self.path=="/account-revoke":
+                        access.revoke_user(path,args["username"]);self.result({"ok":True});return
                     if self.path=="/supper-confirm":
                         self.result(supper.confirm(path,args["start"],args["revisions"]));return
                     if self.path=="/supper-move":

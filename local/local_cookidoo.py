@@ -472,7 +472,10 @@ class Bridge:
                 return {"recipes": recipe_rows(data), "data": data}
             if action == "discover":
                 from history_readonly import HistoryReader
-                return await HistoryReader(self.api,self.session).discovery("recommendations",limit=10)
+                source=args.get("source","recommendations")
+                if source not in ("recommendations","bookmarks"):
+                    raise ValueError("Source de découverte invalide")
+                return await HistoryReader(self.api,self.session).discovery(source,limit=10)
             if action == "details":
                 rid = args.get("id","")
                 if args.get("kind") == "created":
