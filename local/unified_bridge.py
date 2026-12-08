@@ -250,7 +250,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 self.html_page(workspace_pages.render(views[route.path],page_token,not https_host or self.role()=="admin"))
                 return
             if route.path=="/":
-                self.html_page(bridge_ui.page("Ma semaine","week",page_token,supper_page.PANEL,supper_page.SCRIPT));return
+                self.html_page(bridge_ui.page("Ma semaine","week",page_token,supper_page.PANEL,supper_page.SCRIPT.replace("CONNECT_ADMIN_PLACEHOLDER",json.dumps(self.role()=="admin"))));return
             if route.path in ("/plus","/plus/analytique"):
                 render = more_workspace.overview if route.path=="/plus" else more_workspace.analytical
                 self.html_page(render(page_token,not https_host or self.role()=="admin",bool(https_host)));return

@@ -4,7 +4,7 @@ param(
     [switch]$NoLaunch
 )
 $ErrorActionPreference = 'Stop'
-$branch = 'feat/bridge-v081-ux-redesign'
+$branch = 'fix/bridge-v0811-weekly-recovery'
 $repo = 'https://github.com/lmguen26/cookidoo-bridge.git'
 if (-not (Test-Path -LiteralPath $InstallDir)) {
     git clone --branch $branch --single-branch $repo $InstallDir
@@ -16,11 +16,11 @@ if (-not (Test-Path -LiteralPath $InstallDir)) {
     if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Le dossier de travail contient des modifications locales.' }
     $current = git -C $InstallDir branch --show-current
     if ($LASTEXITCODE -ne 0) { throw 'Impossible de lire la branche active.' }
-    if ($current -eq 'feat/bridge-v080') {
+    if ($current -in @('feat/bridge-v080', 'feat/bridge-v081-ux-redesign')) {
         git -C $InstallDir fetch origin "${branch}:refs/remotes/origin/$branch"
         if ($LASTEXITCODE -ne 0) { throw 'Echec du telechargement de la nouvelle branche.' }
         git -C $InstallDir merge-base --is-ancestor HEAD "origin/$branch"
-        if ($LASTEXITCODE -ne 0) { throw 'Le checkout V0.8.0 contient des commits absents de la nouvelle branche.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Le checkout precedent contient des commits absents de la nouvelle branche.' }
         git -C $InstallDir show-ref --verify --quiet "refs/heads/$branch"
         if ($LASTEXITCODE -eq 0) { git -C $InstallDir switch $branch }
         else { git -C $InstallDir switch -c $branch "origin/$branch" }

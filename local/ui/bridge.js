@@ -115,6 +115,8 @@ window.BridgeUI = (() => {
     if (options.role) body.append(elem('small', options.role, 'ui-pill'));
     body.append(elem('h4', recipe.title || recipe.name));
     for (const value of facts(recipe)) body.append(elem('small',value,'ui-recipe-fact'));
+    if(options.plannedPortions!=null)body.append(elem('small','Portions prévues : '+options.plannedPortions,'ui-recipe-fact'));
+    if(recipe.assignments!=null)body.append(elem('small',recipe.assignments?'Familière · '+recipe.assignments+' affectation(s)':'Nouvelle','ui-recipe-fact'));
     const actions = elem('div',null,'ui-actions');
     actions.append(button('Voir la recette', e => options.view ? options.view(recipe,e.currentTarget) : detail(recipe,options.action)));
     if (options.action) actions.append(button(options.action.label, () => options.action.run(recipe)));
