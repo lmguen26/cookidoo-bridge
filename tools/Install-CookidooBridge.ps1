@@ -62,7 +62,7 @@ if ($LASTEXITCODE -ne 0 -or $installed -ne $expected) { throw 'Le commit install
 $buildJson = & $python (Join-Path $InstallDir 'local\bridge_build.py')
 if ($LASTEXITCODE -ne 0) { throw 'Identite de version indisponible.' }
 $build = $buildJson | ConvertFrom-Json
-if ($build.version -ne '0.8.2.2' -or $build.commit -ne $installed -or $build.dirty -ne $false) { throw 'Version installee incorrecte.' }
+if ($build.version -ne '0.8.2.3' -or $build.commit -ne $installed -or $build.dirty -ne $false) { throw 'Version installee incorrecte.' }
 Write-Host ("Cookidoo Bridge V{0} | commit {1}" -f $build.version, $build.commit) -ForegroundColor Green
 Write-Host "Code : $InstallDir"
 Write-Host "SQLite : $Database"
