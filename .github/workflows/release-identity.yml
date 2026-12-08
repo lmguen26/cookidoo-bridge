@@ -19,7 +19,7 @@ jobs:
       - shell: pwsh
         run: |
           $build = python local/bridge_build.py | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $build.version -ne '0.8.2.2' -or $build.commit -ne (git rev-parse HEAD) -or $build.dirty -ne $false) { throw 'Release identity mismatch' }
+          if ($LASTEXITCODE -ne 0 -or $build.version -ne '0.8.2.3' -or $build.commit -ne (git rev-parse HEAD) -or $build.dirty -ne $false) { throw 'Release identity mismatch' }
           foreach ($file in @('tools/Install-CookidooBridge.ps1','tools/Start-CookidooBridge.ps1')) {
             $tokens = $null
             $errors = $null
