@@ -54,7 +54,16 @@ if ($LASTEXITCODE -ne 0) { throw 'Echec des dependances Cookidough.' }
 if ($LASTEXITCODE -ne 0) { throw 'Dependances incompatibles.' }
 & $python (Join-Path $InstallDir 'local\unified_bridge.py') --db $Database --prepare-only
 if ($LASTEXITCODE -ne 0) { throw 'Sauvegarde ou migration SQLite en echec.' }
-Write-Host 'Cookidoo Bridge V0.8.2.1' -ForegroundColor Green
+git -C $InstallDir fetch origin "${branch}:refs/remotes/origin/$branch"
+if ($LASTEXITCODE -ne 0) { throw 'Echec de la verification Git.' }
+$installed = git -C $InstallDir rev-parse HEAD
+$expected = git -C $InstallDir rev-parse "origin/$branch"
+if ($LASTEXITCODE -ne 0 -or $installed -ne $expected) { throw 'Le commit installe ne correspond pas a la version distante.' }
+$buildJson = & $python (Join-Path $InstallDir 'local\bridge_build.py')
+if ($LASTEXITCODE -ne 0) { throw 'Identite de version indisponible.' }
+$build = $buildJson | ConvertFrom-Json
+if ($build.version -ne '0.8.2.2' -or $build.commit -ne $installed -or $build.dirty -ne $false) { throw 'Version installee incorrecte.' }
+Write-Host ("Cookidoo Bridge V{0} | commit {1}" -f $build.version, $build.commit) -ForegroundColor Green
 Write-Host "Code : $InstallDir"
 Write-Host "SQLite : $Database"
 git -C $InstallDir rev-parse --short HEAD
