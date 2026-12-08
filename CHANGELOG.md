@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.2.3 — 2026-12-08
+
+- Correctif du formulaire de connexion local masqué à tort avant envoi du jeton.
+- Une erreur de préparation Cookidough ne bloque plus la connexion Cookidoo stable.
+- Test Playwright du parcours déconnecté puis connexion avec identifiants fictifs.
+- Qualification sur compte réel non effectuée.
+
 ## 0.8.2.2 — 2026-12-08 — qualification du versionnement
 
 - Une seule identité de version Python (`local/bridge_build.py`), incluant le commit Git et l'état du code.
