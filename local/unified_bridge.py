@@ -20,6 +20,8 @@ import analytics_dashboard as analytics
 import family_memory as mem
 import family_analytics as ana
 import family_calendar as calendar
+import family_sync as sync
+import family_access as access
 import calendar_page
 
 HOST="127.0.0.1"
@@ -63,6 +65,16 @@ class LocalConnection:
         with self.guard:
             if not self.connected:raise RuntimeError("Connexion Cookidoo requise")
             return self.bridge.run(self.bridge.query(action,args))
+    def confirm_addition(self, day, recipe):
+        with self.guard:
+            if not self.connected:
+                raise RuntimeError("Connexion Cookidoo requise")
+            args = {"date": day, "kind": recipe["kind"], "id": recipe["id"]}
+            preview = self.bridge.run(self.bridge.query("calendar_preview", args))
+            if preview["status"] != "ready":
+                return preview
+            return self.bridge.run(self.bridge.query("calendar_confirm", {"confirmation":preview["confirmation"]}))
+
     def close(self):
         with self.guard:
             if self.bridge:self.bridge.close()
@@ -159,13 +171,16 @@ def page_explorer(token):
         "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan,compareWeek,compareAll,syncWeek,syncAll);",1)
     return page.replace("journalRender();\nvoid showWeek(isoLocal(new Date()));","journalRender();\n"+IMPORT_JS+CONNECT_JS+"void showWeek(isoLocal(new Date()));",1)
 
-def handler(path,connection,port,token,https_host=None):
+def handler(path,connection,port,token,https_host=None,enable_sync=False):
     base=analytics.handler(path,port,token=token,https_host=https_host)
     page_token = "" if https_host else token
     actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare"}
     class Handler(base):
         def authorized(self):
             return self.allowed() and bool(self.role())
+        def sync_owner(self):
+            return access.digest(self.session() or "") if https_host else "loopback"
+
         def html_page(self,page):
             # Only these existing allowlisted Cookidoo image origins are enabled.
             raw=page.encode("utf-8")
@@ -178,7 +193,7 @@ def handler(path,connection,port,token,https_host=None):
             self.send_header("Referrer-Policy","no-referrer");self.end_headers();self.wfile.write(raw)
         def do_GET(self):
             route=urllib.parse.urlsplit(self.path)
-            if route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates"):
+            if route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates","/sync-journal"):
                 return super().do_GET()
             if not self.allowed():
                 self.result({"error":"forbidden"},403);return
@@ -199,12 +214,14 @@ def handler(path,connection,port,token,https_host=None):
                 self.result({"connected":connection.connected});return
             try:
                 q=urllib.parse.parse_qs(route.query)
-                if route.path=="/calendar-local":self.result(calendar.read(path,q["start"][0],q["end"][0]))
+                if route.path=="/sync-journal":self.result(sync.journal(path,q["start"][0],q["end"][0]))
+                elif route.path=="/calendar-local":self.result(calendar.read(path,q["start"][0],q["end"][0]))
                 elif route.path=="/calendar-candidates":self.result(calendar.candidates(path,q.get("q",[""])[0]))
                 else:self.result(selected_refs(path,q["start"][0],q["end"][0]))
             except Exception:self.result({"error":"Période invalide"},400)
         def do_POST(self):
-            if self.path not in ("/connect","/calendar-edit") and not self.path.startswith("/api/"):
+            sync_routes = {"/sync-preview", "/sync-confirm", "/sync-reconcile"}
+            if self.path not in ("/connect","/calendar-edit") and self.path not in sync_routes and not self.path.startswith("/api/"):
                 return super().do_POST()
             if not self.authorized():
                 self.result({"error":"forbidden"},403);return
@@ -213,6 +230,18 @@ def handler(path,connection,port,token,https_host=None):
                 if not 0<n<=4096 or self.headers.get_content_type()!="application/json":raise ValueError()
                 args=json.loads(self.rfile.read(n))
                 if not isinstance(args,dict):raise ValueError()
+                if self.path in sync_routes:
+                    if self.role() != "admin" or self.path == "/sync-confirm" and not enable_sync:
+                        self.result({"error":"Synchronisation non autorisée."},403);return
+                    owner = self.sync_owner()
+                    if self.path == "/sync-preview":
+                        data = sync.preview(path,connection,args["day"],owner)
+                        data["can_confirm"] = enable_sync and data["status"] == "pending"
+                    elif self.path == "/sync-confirm":
+                        data = sync.confirm(path,connection,args["id"],owner)
+                    else:
+                        data = sync.reconcile(path,connection,args["id"],owner)
+                    self.result(data);return
                 if self.path=="/calendar-edit":
                     self.result(calendar.edit(path,args["day"],args["etag"],args.get("main"),args.get("side"),args["locked"],args.get("source","manual"),args.get("components")));return
                 if self.path=="/connect":
@@ -241,6 +270,7 @@ def main():
     p.add_argument("--no-browser",action="store_true")
     p.add_argument("--login",action="store_true",help="Connexion préalable facultative dans le terminal")
     p.add_argument("--listen",default=HOST)
+    p.add_argument("--enable-cookidoo-sync",action="store_true",help="Autoriser les ajouts après confirmation explicite")
     p.add_argument("--port",type=int,default=PORT)
     p.add_argument("--https-host")
     p.add_argument("--cert",type=Path)
@@ -259,7 +289,7 @@ def main():
     try:
         if a.login:
             connection.connect(input("Courriel Cookidoo : ").strip(),getpass.getpass("Mot de passe Cookidoo : "))
-        factory=lambda port:handler(a.db,connection,port,token,a.https_host)
+        factory=lambda port:handler(a.db,connection,port,token,a.https_host,a.enable_cookidoo_sync)
         with analytics.dashboard_server(a.db,a.listen,a.port,a.https_host,tls,factory) as server:
             url=f"{'https' if tls else 'http'}://{a.https_host or HOST}:{server.server_port}/"
             print(f"Cookidoo Bridge : {url}",flush=True)
