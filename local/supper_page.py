@@ -33,14 +33,14 @@ PANEL = """
 <button id="cookidough-search" type="button" disabled>Rechercher de nouvelles recettes</button>
 <button id="cookidough-ingredients" type="button" disabled>Selon mes ingrédients</button>
 <button id="cookidough-history" type="button" disabled>Historique cuisiné</button>
-<div id="cookidough-results"></div></div>
-<button id="supper-read-remote" type="button" class="secondary" hidden>Actualiser Cookidoo</button>
+<div id="cookidough-results"></div><p id="mcp-status">MCP : serveur stdio distinct, non lancé par cette interface.</p></div>
+<button id="catalog-refresh" type="button" disabled>Actualiser mon catalogue SQLite</button><button id="supper-read-remote" type="button" class="secondary" hidden>Actualiser Cookidoo</button>
 <a class="ui-button secondary" href="/explorer">Explorer les recettes</a>
 <div class="ui-view-switch" role="group" aria-label="Présentation de la semaine">
 <button id="supper-view-week" type="button" class="secondary">Vue semaine</button>
 <button id="supper-view-day" type="button" class="secondary">Vue journée</button></div>
 </div>
-<p id="plan-status" class="ui-status" role="status"></p>
+<p id="scenario-diagnostics" role="status"></p><p id="plan-status" class="ui-status" role="status"></p>
 </section>
 <nav id="supper-days" class="ui-day-nav" aria-label="Jours de la semaine"></nav>
 <div id="scenarios" aria-label="Propositions de soupers"></div>
@@ -177,7 +177,7 @@ SCRIPT = r"""
     if(editable(row)){proposal.append(button('Choisir '+label,guarded(()=>save(row,option.components,false,true)),false));proposal.append(button('Adapter ce souper',()=>edit(row,option.components)));}
     options.append(proposal);
    });
-   if(!options.children.length)options.append(el('p','Aucune recette admissible pour cette thématique. Changez de cuisine ou composez un souper.','ui-empty'));
+   if(!options.children.length)options.append(el('p',strategies[mode.value][index].reason==='absence'?'Absence prévue.':'Aucune recette admissible. Actualisez le catalogue ou changez de cuisine.','ui-empty'));
    day.append(options);
    if(editable(row)&&!row.components.length)day.append(button('Composer un souper',()=>edit(row)));
   }
@@ -198,6 +198,8 @@ SCRIPT = r"""
   if(!data.days.some(row=>row.day===ui.day))
    ui.day=data.days.find(row=>row.day===today)?.day||data.days.find(editable)?.day||data.days[0].day;
   rememberDay();render();
+  const candidates=data.strategies[mode.value],total=candidates.reduce((n,d)=>n+d.options.length,0);
+  $('scenario-diagnostics').textContent='Catalogue : '+data.catalogue_count+' recettes · '+data.main_count+' plats admissibles avant filtres · '+total+' propositions · génération '+data.rotation;
   if(regenerate&&previous){
    const signature=options=>JSON.stringify(options.map(o=>key(o.components[0])).sort());
    const old=previous.strategies[mode.value],fresh=data.strategies[mode.value];
@@ -297,6 +299,11 @@ SCRIPT = r"""
   for(const item of result.entries)box.append(el('p',(item.cooked_at||'Date inconnue')+' · '+item.recipe.title));
   $('cookidough-status').textContent=result.entries.length+' entrée(s) d’historique Cookidough (distinctes du calendrier).';
  },$('cookidough-status'));
+ $('catalog-refresh').onclick=guarded(async()=>{
+  const result=await request('/catalog-refresh',{});
+  ui.rotation=0;await loadWeek();
+  status.textContent='Catalogue : '+result.catalogue+' recettes. Sources : '+Object.entries(result.sources).map(([k,v])=>k+'='+v).join(', ');
+ });
  $('supper-discover').onclick=guarded(async()=>{
   const result=await request('/api/discover',{source:'recommendations'});
   if(!result.recipes?.length){status.textContent='Aucune suggestion Cookidoo disponible.';return}
@@ -324,7 +331,7 @@ SCRIPT = r"""
  ui.day=params.get('jour');
  if(['continuity','balance','discovery'].includes(params.get('strategie')))mode.value=params.get('strategie');
  void connection().then(connected=>{
-  ui.connected=connected;
+  ui.connected=connected;$('catalog-refresh').disabled=!connected;
   if(connected)void request('/connection').then(d=>{
    for(const id of ['cookidough-recommend','cookidough-search','cookidough-ingredients','cookidough-history'])$(id).disabled=!d.cookidough;
    $('cookidough-status').textContent=d.cookidough?'Cookidough disponible · lecture seule':'Cookidough absent : relancer l’installation V0.8.2.';
