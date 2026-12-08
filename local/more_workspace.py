@@ -5,7 +5,7 @@ import bridge_ui
 
 OVERVIEW = """
 <h1>Plus</h1>
-<div class="ui-recipe-grid">
+<div class="ui-recipe-grid ui-settings-grid">
 <section class="ui-panel" id="connexion"><h2>Connexion Cookidoo</h2>
 <p id="more-connection" role="status"></p>
 <form id="more-connect" hidden>

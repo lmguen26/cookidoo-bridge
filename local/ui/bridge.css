@@ -56,7 +56,7 @@ main.ui-main>h1{margin-bottom:1.2rem}
 .ui-day-nav button[aria-pressed=true]{background:var(--wash);border-color:#b9cdb8;color:var(--deep)}
 .ui-day-nav button span:last-child{font-size:.77rem;color:var(--muted)}
 .ui-supper-options,.ui-recipe-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
-.ui-recipe-grid.library{grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))}
+.ui-recipe-grid.library{grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr))}
 .ui-supper-option,.ui-supper-picked,.ui-recipe{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:14px}
 .ui-supper-option,.ui-supper-picked{padding:1rem;box-shadow:var(--shadow)}
 .ui-supper-option>button{width:100%;margin-top:.7rem}
@@ -146,3 +146,6 @@ input[type=date],input[type=email],input[type=search],input[type=password],input
 label{grid-template-columns:minmax(0,1fr)}
 label>input:not([type=checkbox]),label>select,label>textarea{width:100%;min-inline-size:0;max-inline-size:100%}
 #quick-profile>label,#more-connect>label,#account-form>label{flex:1 1 10rem}
+
+.ui-settings-grid{align-items:start}
+@media(max-width:650px){.ui-settings-grid{grid-template-columns:1fr}}
