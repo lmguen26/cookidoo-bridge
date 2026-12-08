@@ -115,7 +115,7 @@ def cuisine_of(recipe):
     matches=[k for k,words in TITLE_HINTS.items() if any(" "+word+" " in title for word in words)]
     return (matches[0],"inferred") if len(matches)==1 else ("unknown","unknown")
 
-def week(path, sunday, rotation=0, theme="varie", _compare=True):
+def week(path, sunday, rotation=0, theme="varie"):
     if theme not in ("varie","libre",*CUISINES):
         raise ValueError("Thématique inconnue")
     if type(rotation) is not int or not 0 <= rotation <= 100:
@@ -134,85 +134,89 @@ def week(path, sunday, rotation=0, theme="varie", _compare=True):
         state = [cal.read_day(c, day) for day in dates]
         confirmed = c.execute("SELECT revision FROM bridge_supper_week WHERE sunday=?", (sunday,)).fetchone() if ana.exists(c,"bridge_supper_week") else None
         keys = {(row["kind"],row["recipe_id"]) for row in c.execute("SELECT kind,recipe_id FROM bridge_recipe_detail WHERE payload IS NOT NULL")} if ana.exists(c,"bridge_recipe_detail") else []
-    scenarios = {}
-    previous = week(path, sunday, rotation-1, theme, _compare=False)["strategies"] if rotation and _compare else {}
-    used_refs = {(item["kind"],item["id"]) for row in state for item in row["components"]}
-    cuisines={key:cuisine_of(recipe) for key,recipe in recipes.items()}
-    for mode, novel_days in planner.MODES.items():
-        diversity, used, reusable = Counter(), Counter(), set()
-        proposed=Counter()
-        cuisine_counts=Counter(cuisines.get((row['components'][0]['kind'],row['components'][0]['id']),('unknown','unknown'))[0] for row in state if row['components'])
-        days = []
-        for offset, row in enumerate(state):
-            day = row["day"]
-            date = dt.date.fromisoformat(day)
-            context = next((x for x in profile["contexts"] if x["start"] <= day <= x["end"]), {})
-            settings = {**profile, **{k: context[k] for k in ("portions","max_minutes") if context.get(k)}}
-            want_novel = (offset+1)*novel_days//7 != offset*novel_days//7
-            candidates = []
-            chosen = row["components"][0] if row["components"] else None
-            chosen_key = (chosen["kind"],chosen["id"]) if chosen else None
-            if not row["locked"] and context.get("kind") not in ("travel","absence"):
-                for key, recipe in recipes.items():
-                    if not eligible_main(recipe) or key == chosen_key:
-                        continue
-                    cautions = planner.screen(recipe, settings)
-                    active = recipe["traits"].get("active_minutes")
-                    if cautions is None or (active and settings.get("max_active_minutes") and active > settings["max_active_minutes"]):
-                        continue
-                    ingredients = set(recipe["traits"].get("ingredients",()))
-                    score = planner.score(recipe,key,date,settings,frequency,latest,months,diversity,cautions)
-                    score += min(len(reusable & ingredients),3)*.25
-                    cuisine,confidence=cuisines[key]
-                    if theme not in ("varie","libre") and cuisine!=theme:
-                        continue
-                    # Prefer unused proposals before reuse, then balance the week.
-                    spread=cuisine_counts[cuisine] if theme=="varie" and cuisine!="unknown" else 0
-                    candidates.append((proposed[key],spread,(key not in latest)!=want_novel,-score,key))
-            ranked = sorted(candidates)
-            options = []
-            if ranked:
-                prior = {(option["components"][0]["kind"], option["components"][0]["id"])
-                         for option in previous.get(mode, [])[offset]["options"]} if mode in previous else set()
-                # Prefer genuinely new dishes over cosmetic A/B swaps, when feasible.
-                # Rotate in steps of two within a bounded quality pool, not one adjacent item.
-                # Prefer distinct cuisines for option B when available.
-                for index in range(2):
-                    available=[entry for entry in ranked if not any(x["components"][0]["id"]==entry[-1][1] and x["components"][0]["kind"]==entry[-1][0] for x in options)]
-                    if not available:break
-                    available.sort(key=lambda entry:(proposed[entry[-1]], int(theme=="varie" and index==1 and cuisines[entry[-1]][0]==options[0]["cuisine"]),entry[1],entry[2],entry[3],entry[4]))
-                    fresh = [entry for entry in available if entry[-1] not in prior]
-                    if fresh:
-                        available = fresh
-                    best=[entry for entry in available if proposed[entry[-1]]==proposed[available[0][-1]]]
-                    if theme=="varie" and index==1:
-                        different=[entry for entry in best if cuisines[entry[-1]][0]!=options[0]["cuisine"] and cuisines[entry[-1]][0]!="unknown"]
-                        if different:best=different
-                    if theme=="varie":
-                        low=min((cuisine_counts[cuisines[e[-1]][0]] for e in best if cuisines[e[-1]][0]!="unknown"),default=None)
-                        diverse=[e for e in best if cuisines[e[-1]][0]!="unknown" and cuisine_counts[cuisines[e[-1]][0]]==low]
-                        if diverse:best=diverse
-                    best=best[:40]
-                    key=best[(rotation+index)%len(best)][-1]
-                    proposal=composition(key,sides[key],recipes,settings)
-                    cuisine,confidence=cuisines[key]
-                    proposal.update(cuisine=cuisine,cuisine_confidence=confidence)
-                    if confidence=="inferred":proposal["warnings"].append("Cuisine estimée à partir du titre; à vérifier.")
-                    proposed[key]+=1
-                    if cuisine!="unknown":cuisine_counts[cuisine]+=1
-                    options.append(proposal)
-                    used_refs.update((item["kind"],item["id"]) for item in proposal["components"])
-                if not chosen_key:
-                    chosen_key=(options[0]["components"][0]["kind"],options[0]["components"][0]["id"])
-            if chosen_key and chosen_key in recipes:
-                used[chosen_key] += 1
-                traits = recipes[chosen_key]["traits"]
-                reusable.update(traits.get("ingredients",()))
-                for field in ("protein","cuisine","technique"):
-                    if traits.get(field):
-                        diversity[field,traits[field]] += 1
-            days.append({"day":day,"options":options})
-        scenarios[mode] = days
+    previous = {}
+    # Replay prior generations against one immutable snapshot, so exclusions
+    # always refer to the actual previous generation, not an approximation.
+    for generation in range(rotation+1):
+        scenarios = {}
+        used_refs = {(item["kind"],item["id"]) for row in state for item in row["components"]}
+        cuisines={key:cuisine_of(recipe) for key,recipe in recipes.items()}
+        for mode, novel_days in planner.MODES.items():
+            diversity, used, reusable = Counter(), Counter(), set()
+            proposed=Counter()
+            cuisine_counts=Counter(cuisines.get((row['components'][0]['kind'],row['components'][0]['id']),('unknown','unknown'))[0] for row in state if row['components'])
+            days = []
+            for offset, row in enumerate(state):
+                day = row["day"]
+                date = dt.date.fromisoformat(day)
+                context = next((x for x in profile["contexts"] if x["start"] <= day <= x["end"]), {})
+                settings = {**profile, **{k: context[k] for k in ("portions","max_minutes") if context.get(k)}}
+                want_novel = (offset+1)*novel_days//7 != offset*novel_days//7
+                candidates = []
+                chosen = row["components"][0] if row["components"] else None
+                chosen_key = (chosen["kind"],chosen["id"]) if chosen else None
+                if not row["locked"] and context.get("kind") not in ("travel","absence"):
+                    for key, recipe in recipes.items():
+                        if not eligible_main(recipe) or key == chosen_key:
+                            continue
+                        cautions = planner.screen(recipe, settings)
+                        active = recipe["traits"].get("active_minutes")
+                        if cautions is None or (active and settings.get("max_active_minutes") and active > settings["max_active_minutes"]):
+                            continue
+                        ingredients = set(recipe["traits"].get("ingredients",()))
+                        score = planner.score(recipe,key,date,settings,frequency,latest,months,diversity,cautions)
+                        score += min(len(reusable & ingredients),3)*.25
+                        cuisine,confidence=cuisines[key]
+                        if theme not in ("varie","libre") and cuisine!=theme:
+                            continue
+                        # Prefer unused proposals before reuse, then balance the week.
+                        spread=cuisine_counts[cuisine] if theme=="varie" and cuisine!="unknown" else 0
+                        candidates.append((proposed[key],spread,(key not in latest)!=want_novel,-score,key))
+                ranked = sorted(candidates)
+                options = []
+                if ranked:
+                    prior = {(option["components"][0]["kind"], option["components"][0]["id"])
+                             for option in previous.get(mode, [])[offset]["options"]} if mode in previous else set()
+                    # Prefer genuinely new dishes over cosmetic A/B swaps, when feasible.
+                    # Rotate in steps of two within a bounded quality pool, not one adjacent item.
+                    # Prefer distinct cuisines for option B when available.
+                    for index in range(2):
+                        available=[entry for entry in ranked if not any(x["components"][0]["id"]==entry[-1][1] and x["components"][0]["kind"]==entry[-1][0] for x in options)]
+                        if not available:break
+                        available.sort(key=lambda entry:(proposed[entry[-1]], int(theme=="varie" and index==1 and cuisines[entry[-1]][0]==options[0]["cuisine"]),entry[1],entry[2],entry[3],entry[4]))
+                        fresh = [entry for entry in available if entry[-1] not in prior]
+                        if fresh:
+                            available = fresh
+                        best=[entry for entry in available if proposed[entry[-1]]==proposed[available[0][-1]]]
+                        if theme=="varie" and index==1:
+                            different=[entry for entry in best if cuisines[entry[-1]][0]!=options[0]["cuisine"] and cuisines[entry[-1]][0]!="unknown"]
+                            if different:best=different
+                        if theme=="varie":
+                            low=min((cuisine_counts[cuisines[e[-1]][0]] for e in best if cuisines[e[-1]][0]!="unknown"),default=None)
+                            diverse=[e for e in best if cuisines[e[-1]][0]!="unknown" and cuisine_counts[cuisines[e[-1]][0]]==low]
+                            if diverse:best=diverse
+                        best=best[:40]
+                        key=best[(generation+index)%len(best)][-1]
+                        proposal=composition(key,sides[key],recipes,settings)
+                        cuisine,confidence=cuisines[key]
+                        proposal.update(cuisine=cuisine,cuisine_confidence=confidence)
+                        if confidence=="inferred":proposal["warnings"].append("Cuisine estimée à partir du titre; à vérifier.")
+                        proposed[key]+=1
+                        if cuisine!="unknown":cuisine_counts[cuisine]+=1
+                        options.append(proposal)
+                        used_refs.update((item["kind"],item["id"]) for item in proposal["components"])
+                    if not chosen_key:
+                        chosen_key=(options[0]["components"][0]["kind"],options[0]["components"][0]["id"])
+                if chosen_key and chosen_key in recipes:
+                    used[chosen_key] += 1
+                    traits = recipes[chosen_key]["traits"]
+                    reusable.update(traits.get("ingredients",()))
+                    for field in ("protein","cuisine","technique"):
+                        if traits.get(field):
+                            diversity[field,traits[field]] += 1
+                days.append({"day":day,"options":options})
+            scenarios[mode] = days
+        previous = scenarios
     counts = Counter(k for entries in history.values() for k in entries)
     metadata = [dict(ref(recipes[k]),familiar=bool(counts[k]),assignments=counts[k],
                      last_planned=latest.get(k),cached=k in keys)
