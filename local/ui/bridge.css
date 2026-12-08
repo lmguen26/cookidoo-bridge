@@ -118,3 +118,10 @@ dialog #supper-search-results{display:grid;gap:.4rem;margin:.5rem 0}
 }
 @media(max-width:560px){.ui-supper-options{grid-template-columns:1fr}.ui-recipe-grid.library{grid-template-columns:1fr}.ui-hero .ui-actions button{padding:.55rem .65rem}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:0s!important;transition-duration:0s!important}}
+.ui-recipe-fact{display:block}
+.ui-recipe h4{overflow-wrap:anywhere}
+#period,#range{margin-bottom:1rem}
+#inventory-data .record{padding-block:.6rem}
+#supper-editor #supper-edit-list .ui-panel{padding:.6rem;margin:.5rem 0}
+.shopping-row details[open] summary{font-weight:750}
+.ui-status[role=status]{min-height:0}

@@ -91,17 +91,6 @@ class LocalConnection:
             self.bridge=None
             self.connected=False
 
-NAV="""<nav aria-label="Navigation principale" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0">
-<a href="/">Accueil · Scénarios et analytique</a>
-<a href="/explorer">Explorer · Collections · Calendrier</a>
-<a href="/cooklang">Mes recettes</a>
-<a href="/calendar">Planification</a>
-<a href="/#plan">Scénarios</a>
-<a href="/inventory">Inventaire</a>
-<a href="/shopping">Épicerie</a>
-<a href="/#refresh">Analytique</a>
-<a href="/#settings">Paramètres</a>
-</nav>"""
 CONNECT="""<section style="margin:12px 0;padding:12px;border:1px solid #bacbc1;border-radius:8px">
 <h2>Connexion Cookidoo</h2><p id="connection-state" role="status"></p>
 <form id="connection-form" hidden>
@@ -205,7 +194,9 @@ function planRecipe(r){
 def page_explorer(token,admin=True):
     page=legacy.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token))
     page=page.replace("V0.6.4.3 · session locale","V0.8.0 · Explorer")
-    page=page.replace("</header>","</header>"+NAV+CONNECT,1)
+    page=page.replace("</header>","</header>"+CONNECT,1)
+    page=page.replace("<body>",'<body><div class="ui-compat-nav">'+bridge_ui.nav("more")+'</div>',1)
+    page=page.replace("</head>",'<link rel="stylesheet" href="/ui/bridge.css"></head>',1)
     page=page.replace("nav.append(compareWeek,compareAll,syncWeek,syncAll);",
         "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan);",1)
     page=page.replace("bar.append(choose,b,plan);","const direct=node('button','Planifier dans SQLite');direct.onclick=()=>planRecipe(r);bar.append(choose,b,direct);")
@@ -251,7 +242,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 self.html_page(analytics.LOGIN)
                 return
             if route.path in views:
-                self.html_page(workspace_pages.render(views[route.path],NAV,page_token,not https_host or self.role()=="admin"))
+                self.html_page(workspace_pages.render(views[route.path],page_token,not https_host or self.role()=="admin"))
                 return
             if route.path=="/":
                 self.html_page(bridge_ui.page("Ma semaine","week",page_token,supper_page.PANEL,supper_page.SCRIPT));return
@@ -265,7 +256,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                     page=bridge_ui.page("Recettes","recipes",page_token,recipe_workspace.CONTENT,recipe_workspace.SCRIPT)
                 self.html_page(page);return
             if route.path=="/calendar":
-                self.html_page(calendar_page.PAGE.replace("NAV_PLACEHOLDER",NAV).replace("TOKEN_PLACEHOLDER",json.dumps(page_token)));return
+                self.html_page(calendar_page.render(page_token));return
             if not self.authorized():
                 self.result({"error":"forbidden"},401 if https_host else 403);return
             if route.path=="/connection":

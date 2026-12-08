@@ -16,7 +16,11 @@ DESTINATIONS = (
 DRAWER = """<dialog id="bridge-recipe-dialog" class="ui-drawer" aria-labelledby="bridge-recipe-title">
 <div class="ui-drawer-header"><h2 id="bridge-recipe-title">Recette</h2>
 <form method="dialog"><button class="secondary" autofocus>Fermer la fiche</button></form></div>
-<div class="ui-drawer-content"></div></dialog>"""
+<div class="ui-drawer-content"></div></dialog>
+<dialog id="library-plan" aria-labelledby="library-plan-title"><h2 id="library-plan-title">Ajouter au souper</h2>
+<form id="library-plan-form"><label>Date <input id="library-date" type="date" required></label>
+<button>Ajouter au souper</button><button class="secondary" type="button" id="library-plan-close">Annuler</button></form>
+<p id="library-plan-status" role="status"></p></dialog>"""
 
 
 def asset(route):

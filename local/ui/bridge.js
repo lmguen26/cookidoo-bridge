@@ -216,5 +216,28 @@ window.BridgeUI = (() => {
     dialog.addEventListener('close',()=>document.removeEventListener('bridge:recipe',listener),{once:true});
     void lookup(recipe,show).catch(()=>{if(dialog.open&&dialog.dataset.recipe===id)body.append(elem('p','Détails indisponibles pour le moment.','ui-status'))});
   }
-  return {elem,button,card,detail,request,connection};
+  function plan(recipe) {
+    const get=id=>document.getElementById(id);
+    const dialog=get('library-plan'), form=get('library-plan-form'), date=get('library-date');
+    const today=new Date();
+    date.value=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+    date.min=date.value;
+    get('library-plan-title').textContent='Ajouter '+recipe.title+' au souper';
+    get('library-plan-status').textContent='';
+    get('library-plan-close').onclick=()=>dialog.close();
+    form.onsubmit=async event=>{
+      event.preventDefault();const submit=form.querySelector('button');submit.disabled=true;
+      try{
+        const [day]=(await request('/calendar-local?'+new URLSearchParams({start:date.value,end:date.value}))).days;
+        const item={kind:recipe.kind,id:recipe.id,title:recipe.title};
+        if(day.components.some(x=>key(x)===key(item)))throw Error('Cette recette est déjà dans le souper.');
+        await request('/calendar-edit',{day:date.value,etag:day.etag,components:[...day.components,item],locked:false});
+        dialog.close();
+        const result=document.querySelector('#library-status,#status');
+        if(result)result.textContent='Recette ajoutée au souper.';
+      }catch(error){get('library-plan-status').textContent=error.message}finally{submit.disabled=false}
+    };
+    dialog.showModal();
+  }
+  return {elem,button,card,detail,request,connection,plan};
 })();

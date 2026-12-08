@@ -1,23 +1,25 @@
-PAGE=r"""<!doctype html><html lang="fr-CA"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Calendrier familial</title>
-<style>*{box-sizing:border-box}body{font:16px system-ui;background:#f4f6f5;color:#20352c;margin:auto;max-width:1250px;padding:16px}nav,form,.line{display:flex;gap:10px;flex-wrap:wrap;align-items:center}a{color:#165c46}button,input,select{font:inherit;padding:9px;border:1px solid #b9c9bf;border-radius:7px;background:white;color:inherit}button{cursor:pointer}button:disabled{opacity:.5}section{background:white;border:1px solid #dce5df;border-radius:10px;padding:12px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:10px;margin:16px 0}.muted{color:#586a61}.locked{border:2px solid #2c7356}.error{color:#a02727}select{max-width:100%}h3{margin:0 0 10px}p{overflow-wrap:anywhere}dialog{max-width:95vw;width:550px;border:1px solid #aabfb4;border-radius:12px}dialog::backdrop{background:#0005}</style>
-<h1>Calendrier familial · V0.8.0</h1>NAV_PLACEHOLDER
-<p>Plan partagé dans SQLite. Aucun envoi automatique vers Cookidoo. Les données historiques ne sont pas modifiées.</p>
+"""Calendar comparison and advanced date editing."""
+import bridge_ui
+
+PAGE=r"""<h1>Calendrier Cookidoo</h1>
+<p>Vos soupers choisis restent dans Ma semaine. La comparaison lit le calendrier Cookidoo. Tout ajout exige une confirmation séparée.</p><p><a href="/">Retour à Ma semaine</a></p>
 <form id="range"><label>Début <input id="start" type="date" required></label><label>Horizon <select id="days"><option>7</option><option>30</option><option>90</option></select></label><button>Actualiser</button><button type="button" id="prev">− 7 jours</button><button type="button" id="next">+ 7 jours</button></form>
-<p id="status" role="status"></p><div id="grid" class="grid"></div>
-<section><h2>Journal de synchronisation</h2><div id="sync-journal"></div></section>
+<p id="status" class="ui-status" role="status"></p><div id="grid" class="ui-recipe-grid library"></div>
+<section><details><summary>Journal de synchronisation</summary><div id="sync-journal"></div></details></section>
 <dialog id="sync-dialog"><h2>Comparer à Cookidoo</h2><div id="sync-output"></div><button id="sync-close">Fermer</button></dialog>
 <dialog id="editor"><h2 id="edit-title">Modifier le repas</h2><label>Rechercher une recette <input id="query" maxlength="120"></label><button id="search">Rechercher</button><p><label>Plat principal <select id="main"></select></label> <label>Portions du plat <input id="main-portions" type="number" min="1" max="100"></label></p><p><label>Accompagnement <select id="side"></select></label> <label>Portions de l’accompagnement <input id="side-portions" type="number" min="1" max="100"></label></p><div id="extra"></div><button type="button" id="add-component">Ajouter une préparation</button><p><label><input id="locked" type="checkbox"> Verrouiller</label></p><div class="line"><button id="save">Enregistrer</button><button id="cancel">Annuler</button></div><p id="edit-status" role="status"></p></dialog>
-<script>
-const token=TOKEN_PLACEHOLDER;
+"""
+SCRIPT=r"""
+const {elem:el,request:api,button,card}=BridgeUI;
 const $=id=>document.getElementById(id);
 let active=null,rows=[],found=[],extra=[];
-const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n};
 const key=r=>r?r.kind+':'+r.id:'';
 function iso(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
 function shift(d,n){const x=new Date(d+'T12:00:00');x.setDate(x.getDate()+n);return iso(x)}
-async function api(url,data){const opts={headers:{'X-Local-Token':token}};if(data!==undefined){opts.method='POST';opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(data)}const r=await fetch(url,opts);const result=await r.json();if(r.status===401)location.reload();if(!r.ok)throw Error(result.error||'Requête refusée');return result}
-function button(text,fn){const b=el('button',text);b.type='button';b.onclick=fn;return b}
-async function load(){try{const start=$('start').value,end=shift(start,Number($('days').value)-1);const data=await api('/calendar-local?'+new URLSearchParams({start,end}));rows=data.days;$('grid').replaceChildren();for(const r of rows){const a=el('section');a.dataset.day=r.day;if(r.locked)a.className='locked';a.append(el('h3',r.day),el('p','Plat : '+(r.main?.title||'—')),el('p','Compléments : '+(r.components.slice(1).map(x=>x.title).join(' · ')||'—')),el('p','Cookidoo observé : '+(r.observed.known?(r.observed.recipes.map(x=>x.title).join(' · ')||'Vide'):'Inconnu')),el('p',r.lock_conflict?'Verrou différent du plan : '+r.locked.title:r.locked?'Verrouillé':r.source||'Non planifié'));const b=button(r.locked?'Déverrouiller':'Modifier',async()=>{if(r.locked){try{await api('/calendar-edit',{day:r.day,etag:r.etag,main:r.main,side:r.side,locked:false});await load()}catch(e){$('status').textContent=e.message}}else await open(r)});b.disabled=r.day<iso(new Date())||r.day>shift(iso(new Date()),90);a.append(b);if(r.components.length&&!b.disabled)a.append(button('Comparer à Cookidoo',()=>compare(r.day)));$('grid').append(a)}$('status').textContent='Calendrier SQLite actualisé.';void journal(start,end)}catch(e){$('status').textContent=e.message}}
+async function load(){try{const start=$('start').value,end=shift(start,Number($('days').value)-1);const data=await api('/calendar-local?'+new URLSearchParams({start,end}));rows=data.days;$('grid').replaceChildren();for(const r of rows){const a=el('section',null,'ui-panel');a.dataset.day=r.day;
+a.append(el('h3',new Intl.DateTimeFormat('fr-CA',{weekday:'long',day:'numeric',month:'long'}).format(new Date(r.day+'T12:00:00'))));
+for(const [i,ref] of r.components.entries())a.append(card(ref,{role:i===0?'Planifié localement':'Complément local'}));
+a.append(el('p','Cookidoo observé : '+(r.observed.known?(r.observed.recipes.map(x=>x.title).join(' · ')||'Vide'):'Inconnu')),el('p',r.lock_conflict?'Verrou différent du plan : '+r.locked.title:r.locked?'Verrouillé':r.components.length?'Planifié localement':'Non planifié'));const b=button(r.locked?'Déverrouiller':'Modifier',async()=>{if(r.locked){try{await api('/calendar-edit',{day:r.day,etag:r.etag,main:r.main,side:r.side,locked:false});await load()}catch(e){$('status').textContent=e.message}}else await open(r)});b.disabled=r.day<iso(new Date())||r.day>shift(iso(new Date()),90);const actions=el('div',null,'ui-actions');actions.append(b);if(r.components.length&&!b.disabled)actions.append(button('Comparer à Cookidoo',()=>compare(r.day)));a.append(actions);$('grid').append(a)}$('status').textContent='Calendrier actualisé.';void journal(start,end)}catch(e){$('status').textContent=e.message}}
 const syncLabels={failed:'Échec avant envoi',pending:'En attente de confirmation',already_present:'Déjà présent',conflict:'Conflit ou ajout composite à qualifier',uncertain:'Incertain : vérifier avant tout nouvel envoi',verified:'Synchronisé et vérifié',local_only:'Préparation locale'};
 $('sync-close').onclick=()=>$('sync-dialog').close();
 async function journal(start,end){
@@ -55,4 +57,9 @@ $('search').onclick=search;$('cancel').onclick=()=>$('editor').close();
 $('save').onclick=async()=>{const b=$('save');b.disabled=true;try{const all=options();await api('/calendar-edit',{day:active.day,etag:active.etag,components:[$('main').value,$('side').value,...extra.map(x=>x.select.value)].map((k,i)=>{const ref=all.get(k);return ref?{...ref,portions:i<2?(Number($(i===0?'main-portions':'side-portions').value)||null):(extra[i-2].amount.value?Number(extra[i-2].amount.value):null)}:null}).filter(Boolean),locked:$('locked').checked});$('editor').close();await load()}catch(e){$('edit-status').textContent=e.message}finally{b.disabled=false}};
 $('range').onsubmit=e=>{e.preventDefault();void load()};const today=new Date();$('start').value=shift(iso(today),-today.getDay());
 for(const [id,n] of [['prev',-7],['next',7]])$(id).onclick=()=>{$('start').value=shift($('start').value,n);void load()};void load();
-</script></html>"""
+"""
+
+
+def render(token):
+    return bridge_ui.page("Calendrier Cookidoo","more",token,PAGE,SCRIPT)
+

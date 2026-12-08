@@ -16,24 +16,14 @@ CONTENT = """
 <option value="catalogue">Catalogue Cookidoo</option></select></label>
 <button>Rechercher</button></form>
 <p id="library-status" class="ui-status" role="status"></p><div id="library-results"></div>
-<dialog id="library-plan" aria-labelledby="library-plan-title"><h2 id="library-plan-title">Ajouter au souper</h2>
-<form id="library-plan-form"><label>Date <input id="library-date" type="date" required></label>
-<button>Ajouter au souper</button><button class="secondary" type="button" id="library-plan-close">Annuler</button></form>
-<p id="library-plan-status" role="status"></p></dialog>
 """
 SCRIPT = r"""
 (() => {
- const {elem:el,card,request,connection}=BridgeUI;
+ const {elem:el,card,request,connection,plan}=BridgeUI;
  const $=id=>document.getElementById(id);
  const status=$('library-status'),root=$('library-results');
  const allowedTabs=['search','collections','managed','created','favorites'];
- let generation=0, active='search', available=false, target;
- const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
- function plan(item){
-  target=item;$('library-plan-title').textContent='Ajouter '+item.title+' au souper';
-  $('library-date').value=iso(new Date());$('library-date').min=iso(new Date());
-  $('library-plan-status').textContent='';$('library-plan').showModal()
- }
+ let generation=0, active='search', available=false;
  function cards(rows,kind='official'){
   const grid=el('div',null,'ui-recipe-grid library');
   for(const entry of rows){
@@ -85,18 +75,6 @@ SCRIPT = r"""
  }
  for(const button of document.querySelectorAll('[data-library]'))button.onclick=()=>select(button.dataset.library);
  $('library-search').onsubmit=e=>{e.preventDefault();void load()};
- $('library-plan-close').onclick=()=>$('library-plan').close();
- $('library-plan-form').onsubmit=async e=>{
-  e.preventDefault();const control=e.currentTarget.querySelector('button');control.disabled=true;
-  try{
-   const date=$('library-date').value,query=new URLSearchParams({start:date,end:date});
-   const [day]=(await request('/calendar-local?'+query)).days;
-   const item={kind:target.kind,id:target.id,title:target.title};
-   if(day.components.some(x=>x.kind===item.kind&&x.id===item.id))throw Error('Cette recette est déjà dans le souper.');
-   await request('/calendar-edit',{day:date,etag:day.etag,components:[...day.components,item],locked:false});
-   $('library-plan').close();status.textContent='Recette ajoutée au souper.';
-  }catch(error){$('library-plan-status').textContent=error.message}finally{control.disabled=false}
- };
  const tab=new URLSearchParams(location.search).get('onglet');
  void connection().then(value=>{
   available=value;$('library-source').querySelector('[value=catalogue]').disabled=!available;
