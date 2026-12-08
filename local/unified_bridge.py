@@ -27,6 +27,7 @@ import family_catalog as catalog
 import family_release
 import family_supper as supper
 import supper_page
+import cookidough_live
 import bridge_ui
 import recipe_workspace
 import more_workspace
@@ -56,6 +57,7 @@ class LocalConnection:
         self.bridge=bridge
         self.guard=threading.Lock()
         self.connected=bridge is not None
+        self.cookidough=None
     def connect(self,email,password):
         with self.guard:
             if self.connected:return
@@ -68,9 +70,19 @@ class LocalConnection:
                 raise
             self.bridge=bridge
             self.connected=True
+            try:
+                self.cookidough=cookidough_live.session_for(email,password)
+            except ImportError:
+                self.cookidough=None
     def run(self,action,args):
         with self.guard:
             if not self.connected:raise RuntimeError("Connexion Cookidoo requise")
+            if action in ("cookidough_discover","cookidough_history"):
+                if self.cookidough is None:
+                    raise ValueError("Cookidough non installé : relancer l'installation.")
+                operation = (cookidough_live.discover(self.cookidough,args) if action=="cookidough_discover"
+                             else cookidough_live.history(self.cookidough))
+                return self.bridge.run(operation)
             return self.bridge.run(self.bridge.query(action,args))
     def confirm_addition(self, day, recipe):
         with self.guard:
@@ -87,7 +99,11 @@ class LocalConnection:
 
     def close(self):
         with self.guard:
-            if self.bridge:self.bridge.close()
+            try:
+                if self.bridge and self.cookidough:self.bridge.run(self.cookidough.aclose())
+            finally:
+                if self.bridge:self.bridge.close()
+            self.cookidough=None
             self.bridge=None
             self.connected=False
 
@@ -209,7 +225,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
     get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document","/supper-week","/supper-recipe","/account-list"}
     post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich","/account-revoke","/account-set"}
     admin_routes = {"/ingredients","/cook-import","/cook-approval","/account-revoke","/account-set"}
-    actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare","discover"}
+    actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare","discover","cookidough_discover","cookidough_history"}
     class Handler(base):
         def authorized(self):
             return self.allowed() and bool(self.role())
@@ -265,7 +281,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             if not self.authorized():
                 self.result({"error":"forbidden"},401 if https_host else 403);return
             if route.path=="/connection":
-                self.result({"connected":connection.connected});return
+                self.result({"connected":connection.connected,"cookidough":getattr(connection,"cookidough",None) is not None});return
             try:
                 q=urllib.parse.parse_qs(route.query)
                 if route.path in get_routes:
@@ -353,7 +369,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 if not connection.connected:
                     self.result({"error":"Connecter Cookidoo pour utiliser cette fonction."},409);return
                 result=connection.run(action,args)
-                catalog.remember_browsed(path,action,result)
+                catalog.remember_browsed(path,"cookidough_discover" if action=="cookidough_discover" else action,result)
                 self.result(result)
             except calendar.Conflict as e:
                 self.result({"error":str(e)},409)
