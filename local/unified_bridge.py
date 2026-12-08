@@ -59,6 +59,7 @@ class LocalConnection:
         self.guard=threading.Lock()
         self.connected=bridge is not None
         self.cookidough=None
+        self.cookidough_error=None
     def connect(self,email,password):
         with self.guard:
             if self.connected:return
@@ -73,8 +74,10 @@ class LocalConnection:
             self.connected=True
             try:
                 self.cookidough=cookidough_live.session_for(email,password)
-            except ImportError:
+            except Exception as error:
                 self.cookidough=None
+                self.cookidough_error=legacy.diagnostic(error)
+                print("Cookidough indisponible : "+self.cookidough_error,flush=True)
     def run(self,action,args):
         with self.guard:
             if not self.connected:raise RuntimeError("Connexion Cookidoo requise")
@@ -272,7 +275,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 self.html_page(workspace_pages.render(views[route.path],page_token,not https_host or self.role()=="admin"))
                 return
             if route.path=="/":
-                self.html_page(bridge_ui.page("Ma semaine","week",page_token,supper_page.PANEL,supper_page.SCRIPT.replace("CONNECT_ADMIN_PLACEHOLDER",json.dumps(self.role()=="admin"))));return
+                self.html_page(bridge_ui.page("Ma semaine","week",page_token,supper_page.PANEL,supper_page.SCRIPT.replace("CONNECT_ADMIN_PLACEHOLDER",json.dumps(not https_host or self.role()=="admin"))));return
             if route.path in ("/plus","/plus/analytique"):
                 render = more_workspace.overview if route.path=="/plus" else more_workspace.analytical
                 self.html_page(render(page_token,not https_host or self.role()=="admin",bool(https_host)));return
@@ -287,7 +290,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             if not self.authorized():
                 self.result({"error":"forbidden"},401 if https_host else 403);return
             if route.path=="/connection":
-                self.result({"connected":connection.connected,"cookidough":getattr(connection,"cookidough",None) is not None,"version":bridge_ui.VERSION,"mcp_transport":"stdio séparé, non démarré par le serveur Web"});return
+                self.result({"connected":connection.connected,"cookidough_error":getattr(connection,"cookidough_error",None),"cookidough":getattr(connection,"cookidough",None) is not None,"version":bridge_ui.VERSION,"mcp_transport":"stdio séparé, non démarré par le serveur Web"});return
             try:
                 q=urllib.parse.parse_qs(route.query)
                 if route.path in get_routes:
