@@ -115,7 +115,7 @@ def cuisine_of(recipe):
     matches=[k for k,words in TITLE_HINTS.items() if any(" "+word+" " in title for word in words)]
     return (matches[0],"inferred") if len(matches)==1 else ("unknown","unknown")
 
-def week(path, sunday, rotation=0, theme="varie"):
+def week(path, sunday, rotation=0, theme="varie", _compare=True):
     if theme not in ("varie","libre",*CUISINES):
         raise ValueError("Thématique inconnue")
     if type(rotation) is not int or not 0 <= rotation <= 100:
@@ -135,6 +135,7 @@ def week(path, sunday, rotation=0, theme="varie"):
         confirmed = c.execute("SELECT revision FROM bridge_supper_week WHERE sunday=?", (sunday,)).fetchone() if ana.exists(c,"bridge_supper_week") else None
         keys = {(row["kind"],row["recipe_id"]) for row in c.execute("SELECT kind,recipe_id FROM bridge_recipe_detail WHERE payload IS NOT NULL")} if ana.exists(c,"bridge_recipe_detail") else []
     scenarios = {}
+    previous = week(path, sunday, rotation-1, theme, _compare=False)["strategies"] if rotation and _compare else {}
     used_refs = {(item["kind"],item["id"]) for row in state for item in row["components"]}
     cuisines={key:cuisine_of(recipe) for key,recipe in recipes.items()}
     for mode, novel_days in planner.MODES.items():
@@ -171,12 +172,18 @@ def week(path, sunday, rotation=0, theme="varie"):
             ranked = sorted(candidates)
             options = []
             if ranked:
+                prior = {(option["components"][0]["kind"], option["components"][0]["id"])
+                         for option in previous.get(mode, [])[offset]["options"]} if mode in previous else set()
+                # Prefer genuinely new dishes over cosmetic A/B swaps, when feasible.
                 # Rotate in steps of two within a bounded quality pool, not one adjacent item.
                 # Prefer distinct cuisines for option B when available.
                 for index in range(2):
                     available=[entry for entry in ranked if not any(x["components"][0]["id"]==entry[-1][1] and x["components"][0]["kind"]==entry[-1][0] for x in options)]
                     if not available:break
                     available.sort(key=lambda entry:(proposed[entry[-1]], int(theme=="varie" and index==1 and cuisines[entry[-1]][0]==options[0]["cuisine"]),entry[1],entry[2],entry[3],entry[4]))
+                    fresh = [entry for entry in available if entry[-1] not in prior]
+                    if fresh:
+                        available = fresh
                     best=[entry for entry in available if proposed[entry[-1]]==proposed[available[0][-1]]]
                     if theme=="varie" and index==1:
                         different=[entry for entry in best if cuisines[entry[-1]][0]!=options[0]["cuisine"] and cuisines[entry[-1]][0]!="unknown"]
@@ -186,7 +193,7 @@ def week(path, sunday, rotation=0, theme="varie"):
                         diverse=[e for e in best if cuisines[e[-1]][0]!="unknown" and cuisine_counts[cuisines[e[-1]][0]]==low]
                         if diverse:best=diverse
                     best=best[:40]
-                    key=best[(rotation*2+index)%len(best)][-1]
+                    key=best[(rotation+index)%len(best)][-1]
                     proposal=composition(key,sides[key],recipes,settings)
                     cuisine,confidence=cuisines[key]
                     proposal.update(cuisine=cuisine,cuisine_confidence=confidence)
@@ -210,7 +217,7 @@ def week(path, sunday, rotation=0, theme="varie"):
     metadata = [dict(ref(recipes[k]),familiar=bool(counts[k]),assignments=counts[k],
                      last_planned=latest.get(k),cached=k in keys)
                 for k in sorted(used_refs) if k in recipes]
-    return {"start":sunday,"days":state,"strategies":scenarios,"recipes":metadata,"theme":theme,
+    return {"start":sunday,"days":state,"strategies":scenarios,"recipes":metadata,"theme":theme,"rotation":rotation,
             "confirmed": bool(confirmed and confirmed[0] == planner.revision([x["etag"] for x in state]))}
 
 
