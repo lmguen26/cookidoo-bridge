@@ -8,6 +8,7 @@ CONTENT = """
 <button type="button" data-library="managed">Collections suivies</button>
 <button type="button" data-library="created">Recettes créées</button>
 <button type="button" data-library="favorites">Favoris</button>
+<button type="button" data-library="suggestions">Suggestions</button>
 <a href="/cooklang">Recettes personnelles</a>
 </nav>
 <form id="library-search" class="ui-panel">
@@ -22,7 +23,7 @@ SCRIPT = r"""
  const {elem:el,card,request,connection,plan}=BridgeUI;
  const $=id=>document.getElementById(id);
  const status=$('library-status'),root=$('library-results');
- const allowedTabs=['search','collections','managed','created','favorites'];
+ const allowedTabs=['search','collections','managed','created','favorites','suggestions'];
  let generation=0, active='search', available=false;
  function cards(rows,kind='official'){
   const grid=el('div',null,'ui-recipe-grid library');
@@ -51,8 +52,8 @@ SCRIPT = r"""
      a.href='/plus#connexion';box.append(el('p','Connectez Cookidoo pour consulter cette bibliothèque.'),a);root.append(box);
      status.textContent='';return;
     }
-    const action=active==='favorites'?'discover':active;
-    const value=await request('/api/'+action,active==='favorites'?{source:'bookmarks'}:{});
+    const source=({favorites:'bookmarks',suggestions:'recommendations'})[active];
+    const value=await request('/api/'+(source?'discover':active),source?{source}:{});
     if(pass!==generation)return;
     if(active==='collections'||active==='managed'){
      for(const collection of value.items||[]){

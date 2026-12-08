@@ -176,7 +176,7 @@ async function load(){
   const container=el('div');
   container.append(BridgeUI.card({kind:'unknown',id:current.id,title:current.filename.replace(/[.]cook$/i,'')},{
    lookup:current.approved_version===current.version,role:current.approved_version===current.version?'Approuvée':'À vérifier',
-   view:()=>void guard(()=>view(current))(),
+   view:current.approved_version===current.version?null:()=>void guard(()=>view(current))(),
    action:current.approved_version===current.version?{label:'Ajouter au souper',run:BridgeUI.plan}:null
   }));
   const archive=el('details');archive.append(el('summary','Versions du document'));

@@ -32,6 +32,8 @@ with tempfile.TemporaryDirectory() as tmp:
     start=l.sunday_of(dt.date.fromisoformat(args["date"]))
     dates=[(start+dt.timedelta(days=i)).isoformat() for i in range(7)]
     return {"start":dates[0],"end":dates[-1],"complete":True,"days":[{"date":d,"known":True,"entries":[]} for d in dates]}
+   if action=="discover":
+    return {"recipes":[{"kind":"official","id":"r2","title":"Rôti synthétique"}]}
    if action=="details":
     title={"r2":"Rôti synthétique","fixture-created":"Ragoût synthétique"}.get(args["id"])
     if title:
@@ -116,6 +118,10 @@ with tempfile.TemporaryDirectory() as tmp:
   await page.locator('#bridge-recipe-dialog').getByText('Carotte de test · 100 g',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Fermer la fiche',exact:true}).click();
 
+  await page.getByRole('button',{name:'Suggestions',exact:true}).click();
+  await page.locator('#library-results').getByRole('heading',{name:'Rôti synthétique',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Favoris',exact:true}).click();
+  await page.locator('#library-results').getByRole('heading',{name:'Rôti synthétique',exact:true}).waitFor();
   await page.getByRole('link',{name:'Recettes personnelles',exact:true}).click();
   await page.getByText('Importer une recette',{exact:true}).click();
   await page.locator('#files').setInputFiles({name:'Fixture.cook',mimeType:'text/plain',
