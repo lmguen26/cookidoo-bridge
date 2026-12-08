@@ -34,7 +34,7 @@ async def qualify(db):
             names=sorted(t.name for t in tools.tools)
             assert names==sorted(["capabilities","search_recipes","list_collections","list_created_recipes","get_recipe_details","get_planned_calendar","get_cooking_history","get_recipe_interactions","get_family_memory_summary","get_family_memory_context","get_family_analytics","discover_cookidoo","generate_family_scenarios","get_local_calendar","get_local_inventory","get_local_ingredient_needs","get_local_recipe_versions","get_local_cooklang_recipe"]),names
             result=await session.call_tool("capabilities",{})
-            assert response_data(result)["version"] == "0.8.0"
+            assert response_data(result)["version"] == "0.8.1"
             scenarios = response_data(await session.call_tool(
                 "generate_family_scenarios", {"start_date": "2026-01-04", "days": 30}
             ))

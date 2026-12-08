@@ -1,7 +1,7 @@
 name: MCP read-only qualification
 on:
   push:
-    branches: [main, 'feat/bridge-v065-*', 'feat/bridge-v066', 'feat/bridge-v0661-unified', 'feat/bridge-v0662-calendar', 'feat/bridge-v080']
+    branches: [main, 'feat/bridge-v065-*', 'feat/bridge-v066', 'feat/bridge-v0661-unified', 'feat/bridge-v0662-calendar', 'feat/bridge-v080', 'feat/bridge-v081-ux-redesign']
   pull_request:
     paths: ['local/**', '.github/workflows/mcp-readonly.yml']
 permissions:

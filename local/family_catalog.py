@@ -190,6 +190,38 @@ def detail_progress(path):
     return {"eligible": eligible, "cached": cached, "without_cache": eligible - cached, "errors": errors}
 
 
+def instruction_text(raw):
+    from html.parser import HTMLParser
+
+    class TextOnly(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.parts=[]
+
+        def handle_data(self,text):
+            self.parts.append(text)
+
+    steps=raw.get("instructions",[])
+    if not steps and isinstance(raw.get("steps"),list):
+        steps=raw["steps"]
+    if not steps:
+        steps=[step for group in raw.get("step_groups",[]) if isinstance(group,dict)
+               for step in group.get("steps",[])]
+    if not isinstance(steps,list):
+        return []
+    result=[]
+    for step in steps[:100]:
+        if isinstance(step,dict):
+            step=step.get("formatted_text") or step.get("text") or step.get("description")
+        if isinstance(step,str):
+            parser=TextOnly()
+            parser.feed(step[:4000])
+            text=" ".join(" ".join(parser.parts).split())
+            if text:
+                result.append(text)
+    return result
+
+
 def remember_browsed(path, action, payload):
     """Index bounded references returned by the existing explorer; no additional API call."""
     rows, detail = [], None
@@ -211,6 +243,8 @@ def remember_browsed(path, action, payload):
             detail = {**ref,"timing_source":{key:raw[key] for key in ("total_time","active_time","preparation_time")
                                            if key in raw},
                       "equipment":raw.get("tools") or [],
+                      "instructions":instruction_text(raw),
+                      "description":raw.get("description") if isinstance(raw.get("description"),str) else None,
                       "source_observed_at":mem.utc()}
             if (ref.get("kind")=="created" and isinstance(raw.get("unit_text"),str)
                 and raw["unit_text"].strip().casefold() in ("portion","portions","serving","servings")

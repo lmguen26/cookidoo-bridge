@@ -27,6 +27,9 @@ import family_catalog as catalog
 import family_release
 import family_supper as supper
 import supper_page
+import bridge_ui
+import recipe_workspace
+import more_workspace
 
 HOST="127.0.0.1"
 PORT=8766
@@ -88,17 +91,6 @@ class LocalConnection:
             self.bridge=None
             self.connected=False
 
-NAV="""<nav aria-label="Navigation principale" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0">
-<a href="/">Accueil · Scénarios et analytique</a>
-<a href="/explorer">Explorer · Collections · Calendrier</a>
-<a href="/cooklang">Mes recettes</a>
-<a href="/calendar">Planification</a>
-<a href="/#plan">Scénarios</a>
-<a href="/inventory">Inventaire</a>
-<a href="/shopping">Épicerie</a>
-<a href="/#refresh">Analytique</a>
-<a href="/#settings">Paramètres</a>
-</nav>"""
 CONNECT="""<section style="margin:12px 0;padding:12px;border:1px solid #bacbc1;border-radius:8px">
 <h2>Connexion Cookidoo</h2><p id="connection-state" role="status"></p>
 <form id="connection-form" hidden>
@@ -172,21 +164,6 @@ async function importSelected(start,end){
  finally{busy=false;calendarPanel.scrollIntoView({block:'nearest'});void drainPhotos()}
 }
 """
-HOME_CALENDAR = """<section><h2>Cette semaine</h2><div id="home-week" class="line" aria-live="polite"></div>
-<p><a href="/calendar">Ouvrir la planification</a></p></section>"""
-HOME_JS = """
-(async()=>{
- const target=$('home-week'),date=new Date();
- date.setDate(date.getDate()-date.getDay());
- const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
- const start=iso(date);date.setDate(date.getDate()+6);
- try{
-  const data=await api('/calendar-local?'+new URLSearchParams({start,end:iso(date)}));
-  for(const item of data.days){const box=el('div',undefined,'kpi');
-   box.append(el('small',item.day),el('div',item.components.map(x=>x.title).join(' · ')||'—'));target.append(box)}
- }catch(error){target.textContent=error.message}
-})();
-"""
 PLAN_RECIPE_JS = """
 function planRecipe(r){
  if(busy||batchRunning)return;
@@ -217,7 +194,9 @@ function planRecipe(r){
 def page_explorer(token,admin=True):
     page=legacy.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token))
     page=page.replace("V0.6.4.3 · session locale","V0.8.0 · Explorer")
-    page=page.replace("</header>","</header>"+NAV+CONNECT,1)
+    page=page.replace("</header>","</header>"+CONNECT,1)
+    page=page.replace("<body>",'<body><div class="ui-compat-nav">'+bridge_ui.nav("more")+'</div>',1)
+    page=page.replace("</head>",'<link rel="stylesheet" href="/ui/bridge.css"></head>',1)
     page=page.replace("nav.append(compareWeek,compareAll,syncWeek,syncAll);",
         "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan);",1)
     page=page.replace("bar.append(choose,b,plan);","const direct=node('button','Planifier dans SQLite');direct.onclick=()=>planRecipe(r);bar.append(choose,b,direct);")
@@ -227,9 +206,9 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
     base=analytics.handler(path,port,token=token,https_host=https_host)
     page_token = "" if https_host else token
     views = {"/inventory":"inventory","/shopping":"shopping","/cooklang":"cooklang"}
-    get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document","/supper-week","/supper-recipe"}
-    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich"}
-    admin_routes = {"/ingredients","/cook-import","/cook-approval"}
+    get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document","/supper-week","/supper-recipe","/account-list"}
+    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich","/account-revoke","/account-set"}
+    admin_routes = {"/ingredients","/cook-import","/cook-approval","/account-revoke","/account-set"}
     actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare","discover"}
     class Handler(base):
         def authorized(self):
@@ -245,35 +224,44 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             self.send_header("Content-Length",str(len(raw)))
             self.send_header("Cache-Control","no-store")
             self.send_header("X-Content-Type-Options","nosniff")
-            self.send_header("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' https://tmecosys.com https://*.tmecosys.com https://cookidoo.ca https://*.cookidoo.ca https://cookidoo.com https://*.cookidoo.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-            self.send_header("Referrer-Policy","no-referrer");self.end_headers();self.wfile.write(raw)
+            self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' https://tmecosys.com https://*.tmecosys.com https://cookidoo.ca https://*.cookidoo.ca https://cookidoo.com https://*.cookidoo.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            self.send_header("Referrer-Policy","no-referrer")
+            try:
+                self.end_headers()
+                self.wfile.write(raw)
+            except (BrokenPipeError,ConnectionResetError):
+                return
         def do_GET(self):
             route=urllib.parse.urlsplit(self.path)
-            if route.path not in views and route.path not in get_routes and route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates","/sync-journal"):
+            if route.path in bridge_ui.ASSETS:
+                if not self.allowed():
+                    self.result({"error":"forbidden"},403);return
+                kind, text = bridge_ui.asset(route.path)
+                self.respond(200,text,kind)
+                return
+            if route.path not in views and route.path not in get_routes and route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates","/sync-journal","/plus","/plus/analytique"):
                 return super().do_GET()
             if not self.allowed():
                 self.result({"error":"forbidden"},403);return
-            if https_host and not self.role() and (route.path in views or route.path in ("/", "/explorer", "/calendar")):
-                self.html_page(analytics.LOGIN)
+            if https_host and not self.role() and (route.path in views or route.path in ("/", "/explorer", "/calendar", "/plus", "/plus/analytique")):
+                self.html_page(more_workspace.login(page_token))
                 return
             if route.path in views:
-                self.html_page(workspace_pages.render(views[route.path],NAV,page_token,not https_host or self.role()=="admin"))
+                self.html_page(workspace_pages.render(views[route.path],page_token,not https_host or self.role()=="admin"))
                 return
             if route.path=="/":
-                page=analytics.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(page_token)).replace("RIGHTS_PLACEHOLDER",json.dumps({"admin":not https_host or self.role()=="admin","mobile":bool(https_host)}))
-                page=page.replace("V0.6.6 ·","V0.8.0 ·",1).replace("</header>","</header>"+NAV,1)
-                begin = page.index('<section><h2>Scénarios</h2>')
-                end = page.index('<section id="settings"',begin)
-                page = page[:begin]+HOME_CALENDAR+supper_page.PANEL+page[end:]
-                begin = page.index("async function plan(){")
-                end = page.index("$('logout').hidden",begin)
-                page = page[:begin]+page[end:]
-                page=page.replace("</script>",HOME_JS+"\n"+supper_page.SCRIPT+"</script>",1)
-                self.html_page(page);return
+                self.html_page(bridge_ui.page("Ma semaine","week",page_token,supper_page.PANEL,supper_page.SCRIPT));return
+            if route.path in ("/plus","/plus/analytique"):
+                render = more_workspace.overview if route.path=="/plus" else more_workspace.analytical
+                self.html_page(render(page_token,not https_host or self.role()=="admin",bool(https_host)));return
             if route.path=="/explorer":
-                self.html_page(page_explorer(page_token,not https_host or self.role()=="admin"));return
+                if urllib.parse.parse_qs(route.query).get("historique")==["1"]:
+                    page=page_explorer(page_token,not https_host or self.role()=="admin")
+                else:
+                    page=bridge_ui.page("Recettes","recipes",page_token,recipe_workspace.CONTENT,recipe_workspace.SCRIPT)
+                self.html_page(page);return
             if route.path=="/calendar":
-                self.html_page(calendar_page.PAGE.replace("NAV_PLACEHOLDER",NAV).replace("TOKEN_PLACEHOLDER",json.dumps(page_token)));return
+                self.html_page(calendar_page.render(page_token));return
             if not self.authorized():
                 self.result({"error":"forbidden"},401 if https_host else 403);return
             if route.path=="/connection":
@@ -281,7 +269,12 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             try:
                 q=urllib.parse.parse_qs(route.query)
                 if route.path in get_routes:
-                    if route.path=="/supper-week":
+                    if route.path=="/account-list":
+                        if self.role()!="admin":
+                            self.result({"error":"forbidden"},403);return
+                        with mem.connection(path,True) as c:
+                            data=[dict(row) for row in c.execute("SELECT name,role FROM bridge_account ORDER BY name")] if ana.exists(c,"bridge_account") else []
+                    elif route.path=="/supper-week":
                         data=supper.week(path,q["start"][0],int(q.get("rotation",["0"])[0]))
                     elif route.path=="/supper-recipe":
                         data=supper.recipe_card(path,q["kind"][0],q["id"][0])
@@ -314,6 +307,13 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 if self.path in post_routes:
                     if self.path in admin_routes and self.role()!="admin":
                         self.result({"error":"forbidden"},403);return
+                    if self.path=="/account-set":
+                        if args["password"]!=args["confirmation"]:
+                            raise ValueError("Les mots de passe ne correspondent pas.")
+                        access.set_account(path,args["username"],args["password"],args["role"],allow_reset=args.get("reset") is True)
+                        self.result({"ok":True});return
+                    if self.path=="/account-revoke":
+                        access.revoke_user(path,args["username"]);self.result({"ok":True});return
                     if self.path=="/supper-confirm":
                         self.result(supper.confirm(path,args["start"],args["revisions"]));return
                     if self.path=="/supper-move":
