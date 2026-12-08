@@ -214,14 +214,14 @@ def week(path, sunday, rotation=0, theme="varie"):
                     for field in ("protein","cuisine","technique"):
                         if traits.get(field):
                             diversity[field,traits[field]] += 1
-                days.append({"day":day,"options":options})
+                days.append({"day":day,"options":options,"eligible":len(ranked),"reason": "locked" if row["locked"] else "absence" if context.get("kind") in ("travel","absence") else "no_eligible" if not ranked else None})
             scenarios[mode] = days
         previous = scenarios
     counts = Counter(k for entries in history.values() for k in entries)
     metadata = [dict(ref(recipes[k]),familiar=bool(counts[k]),assignments=counts[k],
                      last_planned=latest.get(k),cached=k in keys)
                 for k in sorted(used_refs) if k in recipes]
-    return {"start":sunday,"days":state,"strategies":scenarios,"recipes":metadata,"theme":theme,"rotation":rotation,
+    return {"start":sunday,"days":state,"strategies":scenarios,"recipes":metadata,"theme":theme,"rotation":rotation,"catalogue_count":len(recipes),"main_count":sum(eligible_main(r) and not r["excluded"] for r in recipes.values()),
             "confirmed": bool(confirmed and confirmed[0] == planner.revision([x["etag"] for x in state]))}
 
 
