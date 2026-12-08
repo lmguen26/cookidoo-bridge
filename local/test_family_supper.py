@@ -49,6 +49,18 @@ class SupperTests(unittest.TestCase):
         self.assertEqual(supper.week(self.path,self.start),result)
         self.assertNotEqual(supper.week(self.path,self.start,1)["strategies"],result["strategies"])
 
+    def test_regeneration_changes_unordered_options(self):
+        for i in range(20,40):
+            with memory.write(self.path) as c:
+                memory.upsert_recipe(c,{"kind":"official","id":f"r{i}","title":f"Plat {i}"})
+            planner.save_traits(self.path,"official",f"r{i}",{"category":"main","complete_meal":True,"cuisine":"italien"})
+        def sets(rotation):
+            result=supper.week(self.path,self.start,rotation,theme="italien")
+            return [frozenset(o["components"][0]["id"] for o in d["options"])
+                    for d in result["strategies"]["balance"]]
+        self.assertTrue(all(a != b for a,b in zip(sets(0),sets(1))))
+        self.assertTrue(all(a != b for a,b in zip(sets(1),sets(2))))
+
     def test_themes_and_diversity(self):
         for i in range(10,34):
             recipe={"kind":"official","id":f"r{i}","title":f"Plat de test {i}"}
