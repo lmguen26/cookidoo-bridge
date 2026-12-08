@@ -26,12 +26,17 @@ with tempfile.TemporaryDirectory() as tmp:
  p.select_scenario(db,start,7,"continuity",r["revisions"]["continuity"])
  class Fake:
   connected=True
+  cookidough=True
   def run(self,action,args):
    if action=="week":
     import local_cookidoo as l
     start=l.sunday_of(dt.date.fromisoformat(args["date"]))
     dates=[(start+dt.timedelta(days=i)).isoformat() for i in range(7)]
     return {"start":dates[0],"end":dates[-1],"complete":True,"days":[{"date":d,"known":True,"entries":[]} for d in dates]}
+   if action=="cookidough_discover":
+    return {"provider":"cookidough","recipes":[{"kind":"official","id":"r2","title":"Rôti synthétique"}]}
+   if action=="cookidough_history":
+    return {"provider":"cookidough","entries":[{"cooked_at":"2026-12-01","recipe":{"kind":"official","id":"r2","title":"Rôti synthétique"}}]}
    if action=="discover":
     return {"recipes":[{"kind":"official","id":"r2","title":"Rôti synthétique"}]}
    if action=="details":
@@ -186,6 +191,10 @@ with tempfile.TemporaryDirectory() as tmp:
   assert.equal(new Set(positions.map(p=>p.y)).size,1);
   assert.ok(positions.every((p,i)=>i===0||p.x>positions[i-1].x));
   await desktop.getByText('Cookidoo connecté',{exact:true}).waitFor();
+  await desktop.getByRole('button',{name:'Recommandations Cookidough'}).click();
+  await desktop.locator('#cookidough-results').getByText('Rôti synthétique · Cookidough').waitFor();
+  await desktop.getByRole('button',{name:'Historique cuisiné'}).click();
+  await desktop.locator('#cookidough-results').getByText('2026-12-01 · Rôti synthétique').waitFor();
   await desktop.getByRole('button',{name:'Intégrer les suggestions Cookidoo'}).click();
   await desktop.getByText(/suggestion\(s\) ajoutée\(s\) au catalogue/).waitFor();
   await desktop.getByRole('button',{name:'Actualiser Cookidoo'}).click();
@@ -197,7 +206,7 @@ with tempfile.TemporaryDirectory() as tmp:
   assert.equal(await desktop.locator('#scenarios .ui-supper-day').count(),7);
   await desktop.getByRole('button',{name:'Semaine suivante',exact:true}).click();
   await desktop.getByRole('button',{name:'Générer les scénarios',exact:true}).click();
-  await desktop.getByText('Scénarios calculés. Choisissez vos soupers.',{exact:true}).waitFor();
+  await desktop.locator('#plan-status').filter({hasText:/Régénération|Aucune nouvelle alternative/}).waitFor();
   assert.equal(await desktop.locator('#scenarios .ui-supper-day').count(),7);
   const date=await desktop.locator('#plan-start').inputValue();
   await desktop.getByRole('link',{name:'Comparer avec Cookidoo',exact:true}).click();

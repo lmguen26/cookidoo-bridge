@@ -233,7 +233,7 @@ def remember_browsed(path, action, payload):
     elif action == "created":
         rows = [{**r,"kind":"created","id":r.get("id"),"title":r.get("name") or r.get("title")}
                 for r in payload.get("items",[])[:500] if isinstance(r,dict)]
-    elif action == "discover":
+    elif action in ("discover","cookidough_discover"):
         rows = payload.get("recipes",[])[:20]
     elif action == "details":
         ref = payload.get("recipe")
@@ -262,14 +262,14 @@ def remember_browsed(path, action, payload):
     with mem.write(path) as c:
         for row in valid:
             mem.upsert_recipe(c,row)
-        if not detail and action in ("search","collections","managed","created"):
+        if not detail and action in ("search","collections","managed","created","cookidough_discover"):
             from local_cookidoo import media
             migrate(c,2,DETAIL_SCHEMA)
             for row in valid:
                 assets = media(row)
-                if not any(assets.values()):
+                if not any(assets.values()) and action!="cookidough_discover":
                     continue
-                starter = {"kind":row["kind"],"id":row["id"],"source":"cookidoo_listing",**assets}
+                starter = {"kind":row["kind"],"id":row["id"],"source":"cookidough" if action=="cookidough_discover" else "cookidoo_listing",**assets}
                 previous=c.execute("SELECT payload FROM bridge_recipe_detail WHERE kind=? AND recipe_id=?",
                                    (row["kind"],row["id"])).fetchone()
                 if previous and previous[0]:
