@@ -49,6 +49,24 @@ class SupperTests(unittest.TestCase):
         self.assertEqual(supper.week(self.path,self.start),result)
         self.assertNotEqual(supper.week(self.path,self.start,1)["strategies"],result["strategies"])
 
+    def test_themes_and_diversity(self):
+        for i in range(10,34):
+            recipe={"kind":"official","id":f"r{i}","title":f"Plat de test {i}"}
+            with memory.write(self.path) as c:memory.upsert_recipe(c,recipe)
+            planner.save_traits(self.path,"official",recipe["id"],{"category":"main","complete_meal":True,"cuisine":("italien","mexicain","thai")[i%3]})
+        themed=supper.week(self.path,self.start,theme="mexicain")
+        for days in themed["strategies"].values():
+            self.assertTrue(all(len(day["options"])==2 for day in days))
+            self.assertTrue(all(x["cuisine"]=="mexicain" for day in days for x in day["options"]))
+        mixed=supper.week(self.path,self.start,theme="varie")
+        for days in mixed["strategies"].values():
+            options=[x for day in days for x in day["options"]]
+            self.assertEqual(len({x["components"][0]["id"] for x in options}),14)
+            self.assertGreaterEqual(len({x["cuisine"] for x in options}),3)
+        self.assertNotEqual(mixed["strategies"],supper.week(self.path,self.start,1,theme="varie")["strategies"])
+        self.assertTrue(all(not day["options"] for day in supper.week(self.path,self.start,theme="libanais")["strategies"]["balance"]))
+        with self.assertRaises(ValueError):supper.week(self.path,self.start,theme="invalid")
+
     def test_lock_move_confirmation_and_supply_use_selected_only(self):
         result=supper.week(self.path,self.start)
         first,second=result["days"][:2]

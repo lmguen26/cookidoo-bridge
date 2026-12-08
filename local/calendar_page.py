@@ -55,7 +55,9 @@ $('add-component').onclick=()=>{if(extra.length<10)extraRow(null)};
 async function open(r){active=r;found=[];extra=[];$('extra').replaceChildren();$('query').value='';$('edit-title').textContent=r.day;$('edit-status').textContent='';$('locked').checked=false;options();$('main').value=key(r.main);$('side').value=key(r.side);$('main-portions').value=r.components[0]?.portions??'';$('side-portions').value=r.components[1]?.portions??'';for(const ref of r.components.slice(2))extraRow(ref);$('editor').showModal();await search()}
 $('search').onclick=search;$('cancel').onclick=()=>$('editor').close();
 $('save').onclick=async()=>{const b=$('save');b.disabled=true;try{const all=options();await api('/calendar-edit',{day:active.day,etag:active.etag,components:[$('main').value,$('side').value,...extra.map(x=>x.select.value)].map((k,i)=>{const ref=all.get(k);return ref?{...ref,portions:i<2?(Number($(i===0?'main-portions':'side-portions').value)||null):(extra[i-2].amount.value?Number(extra[i-2].amount.value):null)}:null}).filter(Boolean),locked:$('locked').checked});$('editor').close();await load()}catch(e){$('edit-status').textContent=e.message}finally{b.disabled=false}};
-$('range').onsubmit=e=>{e.preventDefault();void load()};const today=new Date();$('start').value=shift(iso(today),-today.getDay());
+$('range').onsubmit=e=>{e.preventDefault();void load()};const today=new Date();
+const requested=new URLSearchParams(location.search).get('start');
+$('start').value=requested&&/^\d{4}-\d\d-\d\d$/.test(requested)&&Number.isFinite(new Date(requested+'T12:00:00').getTime())?requested:shift(iso(today),-today.getDay());
 for(const [id,n] of [['prev',-7],['next',7]])$(id).onclick=()=>{$('start').value=shift($('start').value,n);void load()};void load();
 """
 

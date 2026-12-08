@@ -114,13 +114,17 @@ window.BridgeUI = (() => {
     const image = photo(recipe), body = elem('div', null, 'ui-card-content');
     if (options.role) body.append(elem('small', options.role, 'ui-pill'));
     body.append(elem('h4', recipe.title || recipe.name));
-    for (const value of facts(recipe)) body.append(elem('small',value,'ui-recipe-fact'));
+    for (const value of (options.compact?facts(recipe).filter(v=>v.includes('min au total')||v.includes('portions')):facts(recipe))) body.append(elem('small',value,'ui-recipe-fact'));
+    if(options.plannedPortions!=null)body.append(elem('small','Portions prévues : '+options.plannedPortions,'ui-recipe-fact'));
+    if(recipe.assignments!=null)body.append(elem('small',recipe.assignments?'Familière · '+recipe.assignments+' affectation(s)':'Nouvelle','ui-recipe-fact'));
     const actions = elem('div',null,'ui-actions');
     actions.append(button('Voir la recette', e => options.view ? options.view(recipe,e.currentTarget) : detail(recipe,options.action)));
     if (options.action) actions.append(button(options.action.label, () => options.action.run(recipe)));
     const original = link(recipe); if (original) actions.append(original);
     body.append(actions);
     const focused = node.contains(document.activeElement);
+    const drawer=document.querySelector('#bridge-recipe-dialog');
+    if(drawer?.open&&node.contains(drawer.bridgeReturnFocus)){node.bridgeDeferred={recipe,options};return;}
     node.replaceChildren(image,body);
     if (focused) actions.querySelector('button').focus({preventScroll:true});
   }
@@ -180,6 +184,7 @@ window.BridgeUI = (() => {
     const body = dialog.querySelector('.ui-drawer-content');
     const heading = dialog.querySelector('h2');
     const active = document.activeElement;
+    const originCard=active?.closest('.ui-recipe');const originLabel=active?.textContent;
     const id = key(recipe);
     dialog.dataset.recipe = id;
     const show = data => {
@@ -207,7 +212,8 @@ window.BridgeUI = (() => {
       if(data.nutrition)body.append(nutrition(data.nutrition));
     };
     if(!dialog.open) {
-      dialog.addEventListener('close',()=>{if(active?.isConnected)active.focus({preventScroll:true})},{once:true});
+      dialog.bridgeReturnFocus=active;
+      dialog.addEventListener('close',()=>{dialog.bridgeReturnFocus=null;const deferred=originCard?.bridgeDeferred;if(deferred&&originCard.isConnected){delete originCard.bridgeDeferred;drawCard(originCard,deferred.recipe,deferred.options)}const target=active?.isConnected?active:[...(originCard?.querySelectorAll('button,a')||[])].find(x=>x.textContent===originLabel);if(target?.isConnected)target.focus({preventScroll:true})},{once:true});
       dialog.showModal();
     }
     show({...recipe,...cache.get(id)});
