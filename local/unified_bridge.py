@@ -275,7 +275,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                         with mem.connection(path,True) as c:
                             data=[dict(row) for row in c.execute("SELECT name,role FROM bridge_account ORDER BY name")] if ana.exists(c,"bridge_account") else []
                     elif route.path=="/supper-week":
-                        data=supper.week(path,q["start"][0],int(q.get("rotation",["0"])[0]))
+                        data=supper.week(path,q["start"][0],int(q.get("rotation",["0"])[0]),q.get("theme",["varie"])[0])
                     elif route.path=="/supper-recipe":
                         data=supper.recipe_card(path,q["kind"][0],q["id"][0])
                     elif route.path=="/inventory-data":

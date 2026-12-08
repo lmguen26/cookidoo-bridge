@@ -18,9 +18,10 @@ PANEL = """
 <form id="plan" aria-label="Préférences de souper">
 <label>Stratégie <select id="supper-mode"><option value="continuity">Continuité</option>
 <option value="balance">Équilibre</option><option value="discovery">Découverte</option></select></label>
+<label>Cuisine <select id="supper-theme"><option value="varie">Cuisines variées</option><option value="libre">Sans préférence</option><option value="italien">Italienne</option><option value="francais">Française</option><option value="mexicain">Mexicaine</option><option value="quebecois">Québécoise</option><option value="thai">Thaïlandaise</option><option value="indien">Indienne</option><option value="japonais">Japonaise</option><option value="mediterraneen">Méditerranéenne</option><option value="chinois">Chinoise</option><option value="libanais">Libanaise</option><option value="grec">Grecque</option></select></label>
 <label>Semaine du <input id="plan-start" type="date" required></label>
 <button id="supper-generate" type="submit">Générer les scénarios</button>
-<button id="supper-more" type="button" class="secondary" aria-label="Régénérer les propositions">Régénérer</button>
+<button id="supper-more" type="button" class="secondary" aria-label="Régénérer les propositions">Régénérer</button><button id="supper-confirm" type="button">Confirmer ma semaine</button>
 </form>
 <div class="ui-actions ui-week-tools">
 <button id="supper-discover" type="button" class="secondary" hidden>Intégrer les suggestions Cookidoo</button>
@@ -34,7 +35,7 @@ PANEL = """
 </section>
 <nav id="supper-days" class="ui-day-nav" aria-label="Jours de la semaine"></nav>
 <div id="scenarios" aria-label="Propositions de soupers"></div>
-<div class="ui-actions ui-panel"><button id="supper-confirm" type="button">Confirmer ma semaine</button>
+<div class="ui-actions ui-panel">
 <a class="ui-button secondary" id="supper-shopping" href="/shopping">Préparer l’épicerie</a>
 <a class="ui-button secondary" id="supper-compare" href="/calendar">Comparer avec Cookidoo</a></div>
 </div>
@@ -80,11 +81,11 @@ SCRIPT = r"""
  }}
  function rememberDay(){
   const url=new URL(location.href);url.searchParams.set('semaine',start.value);
-  url.searchParams.set('jour',ui.day);url.searchParams.set('strategie',mode.value);
+  url.searchParams.set('jour',ui.day);url.searchParams.set('strategie',mode.value);url.searchParams.set('theme',$('supper-theme').value);
   history.replaceState(null,'',url);
  }
  function mealCard(item,i){
-  return card({...ui.facts.get(key(item)),...item},{role:roles[i]||'Complément',plannedPortions:item.portions});
+  return card({...ui.facts.get(key(item)),...item},{role:roles[i]||'Complément',plannedPortions:item.portions,compact:ui.view==='week'});
  }
  function totalsLine(totals){
   if(!totals)return '';
@@ -156,6 +157,7 @@ SCRIPT = r"""
    strategies[mode.value][index].options.forEach((option,i)=>{
     const label=i===0?'A':'B',proposal=el('div',null,'ui-supper-option supper-option');
     proposal.append(el('h3','Proposition '+label));
+    if(option.cuisine&&option.cuisine!=='unknown'){const label=[...$('supper-theme').options].find(x=>x.value===option.cuisine)?.textContent||option.cuisine;proposal.append(el('small',label+(option.cuisine_confidence==='inferred'?' · estimée':''),'ui-cuisine'));}
     option.components.forEach((item,n)=>proposal.append(mealCard(item,n)));
     const timing=totalsLine(option.totals);if(timing)proposal.append(el('small',timing,'ui-meal-total'));
     if(option.warnings.length){
@@ -163,10 +165,10 @@ SCRIPT = r"""
      for(const warning of option.warnings)notes.append(el('p',warningLabels[warning]||warning));
      proposal.append(notes);
     }
-    if(editable(row))proposal.append(button('Choisir '+label,guarded(()=>save(row,option.components,false,true)),false));
+    if(editable(row)){proposal.append(button('Choisir '+label,guarded(()=>save(row,option.components,false,true)),false));proposal.append(button('Adapter ce souper',()=>edit(row,option.components)));}
     options.append(proposal);
    });
-   if(!options.children.length)options.append(el('p','Aucune autre proposition pour cette journée.','ui-empty'));
+   if(!options.children.length)options.append(el('p','Aucune recette admissible pour cette thématique. Changez de cuisine ou composez un souper.','ui-empty'));
    day.append(options);
    if(editable(row)&&!row.components.length)day.append(button('Composer un souper',()=>edit(row)));
   }
@@ -179,7 +181,7 @@ SCRIPT = r"""
  async function loadWeek(){
   const sequence=++ui.load;start.value=sunday(start.value||today);
   status.textContent='Calcul des soupers…';
-  const data=await request('/supper-week?'+new URLSearchParams({start:start.value,rotation:ui.rotation}));
+  const data=await request('/supper-week?'+new URLSearchParams({start:start.value,rotation:ui.rotation,theme:$('supper-theme').value}));
   if(sequence!==ui.load)return;
   ui.data=data;ui.facts=new Map((data.recipes||[]).map(item=>[key(item),item]));
   if(!data.days.some(row=>row.day===ui.day))
@@ -209,8 +211,8 @@ SCRIPT = r"""
    }catch(error){result.textContent=error.message}finally{submit.disabled=false}
   };dialog.showModal();
  }
- function edit(row){
-  ui.editing=row;ui.components=row.components.map(x=>({...x}));ui.target=null;
+ function edit(row,proposal=null){
+  ui.editing=row;ui.components=(proposal||row.components).map(x=>({...x}));ui.target=null;
   $('supper-query').value='';$('supper-edit-status').textContent='';$('supper-search-results').replaceChildren();
   renderEditor();$('supper-editor').showModal();
  }
@@ -256,6 +258,7 @@ SCRIPT = r"""
  $('supper-edit-close').onclick=()=>$('supper-editor').close();
  $('supper-move-close').onclick=()=>$('supper-mover').close();
  $('supper-edit-save').onclick=guarded(async()=>{await save(ui.editing,ui.components,false);$('supper-editor').close()},$('supper-edit-status'));
+ $('supper-theme').onchange=guarded(async()=>{ui.rotation=0;await loadWeek()});
  $('plan').onsubmit=e=>{e.preventDefault();void guarded(async()=>{ui.rotation=0;await loadWeek()})({currentTarget:$('supper-generate')})};
  mode.onchange=()=>{if(ui.data){rememberDay();render()}};
  for(const [id,offset] of [['supper-prev',-7],['supper-next',7]])$(id).onclick=guarded(async()=>{start.value=step(start.value,offset);ui.rotation=0;await loadWeek()});
@@ -287,6 +290,7 @@ SCRIPT = r"""
   if(ui.data){await request('/supper-confirm',{start:ui.data.start,revisions:ui.data.days.map(row=>row.etag)});await loadWeek()}
  });
  const params=new URLSearchParams(location.search),from=params.get('semaine');
+ if([...$('supper-theme').options].some(x=>x.value===params.get('theme')))$('supper-theme').value=params.get('theme');
  start.value=from&&/^\d{4}-\d\d-\d\d$/.test(from)?from:sunday(today);
  ui.day=params.get('jour');
  if(['continuity','balance','discovery'].includes(params.get('strategie')))mode.value=params.get('strategie');

@@ -83,7 +83,41 @@ def composition(main, side_keys, recipes, settings):
     return {"components":components,"warnings":warnings,"totals":totals}
 
 
-def week(path, sunday, rotation=0):
+CUISINES = {
+    "italien": ("italien", "italienne", "italian", "italiano", "italiana", "italie"),
+    "francais": ("francais", "francaise", "french", "frances", "france"),
+    "mexicain": ("mexicain", "mexicaine", "mexican", "mexicano", "mexicana", "mexique"),
+    "quebecois": ("quebecois", "quebecoise", "quebec", "quebec cuisine"),
+    "thai": ("thai", "thailandaise", "thailandais", "thailand"),
+    "indien": ("indien", "indienne", "indian", "india"),
+    "japonais": ("japonais", "japonaise", "japanese", "japon"),
+    "mediterraneen": ("mediterraneen", "mediterraneenne", "mediterranean"),
+    "chinois": ("chinois", "chinoise", "chinese", "chine"),
+    "libanais": ("libanais", "libanaise", "lebanese", "liban"),
+    "grec": ("grec", "grecque", "greek", "grece"),
+}
+TITLE_HINTS = {
+    "italien": ("lasagne", "risotto", "carbonara", "osso buco", "gnocchi"),
+    "mexicain": ("enchiladas", "enchilada", "tacos", "taco", "chilaquiles", "pozole", "cochinita pibil"),
+    "thai": ("pad thai", "tom yum", "tom kha"),
+    "indien": ("tikka masala", "biryani", "dal makhani"),
+    "japonais": ("teriyaki", "okonomiyaki", "yakitori"),
+    "quebecois": ("tourtiere du lac", "pate chinois", "poutine"),
+    "francais": ("boeuf bourguignon", "coq au vin", "blanquette de veau"),
+    "grec": ("souvlaki", "moussaka"),
+    "libanais": ("fattouche", "kibbe"),
+}
+def cuisine_of(recipe):
+    raw = ana.norm(recipe["traits"].get("cuisine") or "")
+    if raw:
+        return next(((k,"classified") for k,v in CUISINES.items() if raw in v),("unknown","unknown"))
+    title = " "+ana.norm(recipe["title"])+" "
+    matches=[k for k,words in TITLE_HINTS.items() if any(" "+word+" " in title for word in words)]
+    return (matches[0],"inferred") if len(matches)==1 else ("unknown","unknown")
+
+def week(path, sunday, rotation=0, theme="varie"):
+    if theme not in ("varie","libre",*CUISINES):
+        raise ValueError("Thématique inconnue")
     if type(rotation) is not int or not 0 <= rotation <= 100:
         raise ValueError("Régénération invalide")
     dates = week_dates(sunday)
@@ -102,8 +136,11 @@ def week(path, sunday, rotation=0):
         keys = {(row["kind"],row["recipe_id"]) for row in c.execute("SELECT kind,recipe_id FROM bridge_recipe_detail WHERE payload IS NOT NULL")} if ana.exists(c,"bridge_recipe_detail") else []
     scenarios = {}
     used_refs = {(item["kind"],item["id"]) for row in state for item in row["components"]}
+    cuisines={key:cuisine_of(recipe) for key,recipe in recipes.items()}
     for mode, novel_days in planner.MODES.items():
         diversity, used, reusable = Counter(), Counter(), set()
+        proposed=Counter()
+        cuisine_counts=Counter(cuisines.get((row['components'][0]['kind'],row['components'][0]['id']),('unknown','unknown'))[0] for row in state if row['components'])
         days = []
         for offset, row in enumerate(state):
             day = row["day"]
@@ -125,21 +162,41 @@ def week(path, sunday, rotation=0):
                     ingredients = set(recipe["traits"].get("ingredients",()))
                     score = planner.score(recipe,key,date,settings,frequency,latest,months,diversity,cautions)
                     score += min(len(reusable & ingredients),3)*.25
-                    candidates.append(((key not in latest)!=want_novel,used[key],-score,key))
+                    cuisine,confidence=cuisines[key]
+                    if theme not in ("varie","libre") and cuisine!=theme:
+                        continue
+                    # Prefer unused proposals before reuse, then balance the week.
+                    spread=cuisine_counts[cuisine] if theme=="varie" and cuisine!="unknown" else 0
+                    candidates.append((proposed[key],spread,(key not in latest)!=want_novel,-score,key))
             ranked = sorted(candidates)
             options = []
             if ranked:
-                best = [item for item in ranked if item[0] == ranked[0][0]]
-                # Rotate only within the best strategy tier; keep a fallback for sparse catalogues.
-                pivot = rotation % len(best)
-                ranked = best[pivot:] + best[:pivot] + ranked[len(best):]
-                for entry in ranked[:2]:
-                    key = entry[-1]
-                    proposal = composition(key,sides[key],recipes,settings)
+                # Rotate in steps of two within a bounded quality pool, not one adjacent item.
+                # Prefer distinct cuisines for option B when available.
+                for index in range(2):
+                    available=[entry for entry in ranked if not any(x["components"][0]["id"]==entry[-1][1] and x["components"][0]["kind"]==entry[-1][0] for x in options)]
+                    if not available:break
+                    available.sort(key=lambda entry:(proposed[entry[-1]], int(theme=="varie" and index==1 and cuisines[entry[-1]][0]==options[0]["cuisine"]),entry[1],entry[2],entry[3],entry[4]))
+                    best=[entry for entry in available if proposed[entry[-1]]==proposed[available[0][-1]]]
+                    if theme=="varie" and index==1:
+                        different=[entry for entry in best if cuisines[entry[-1]][0]!=options[0]["cuisine"] and cuisines[entry[-1]][0]!="unknown"]
+                        if different:best=different
+                    if theme=="varie":
+                        low=min((cuisine_counts[cuisines[e[-1]][0]] for e in best if cuisines[e[-1]][0]!="unknown"),default=None)
+                        diverse=[e for e in best if cuisines[e[-1]][0]!="unknown" and cuisine_counts[cuisines[e[-1]][0]]==low]
+                        if diverse:best=diverse
+                    best=best[:40]
+                    key=best[(rotation*2+index)%len(best)][-1]
+                    proposal=composition(key,sides[key],recipes,settings)
+                    cuisine,confidence=cuisines[key]
+                    proposal.update(cuisine=cuisine,cuisine_confidence=confidence)
+                    if confidence=="inferred":proposal["warnings"].append("Cuisine estimée à partir du titre; à vérifier.")
+                    proposed[key]+=1
+                    if cuisine!="unknown":cuisine_counts[cuisine]+=1
                     options.append(proposal)
                     used_refs.update((item["kind"],item["id"]) for item in proposal["components"])
                 if not chosen_key:
-                    chosen_key = ranked[0][-1]
+                    chosen_key=(options[0]["components"][0]["kind"],options[0]["components"][0]["id"])
             if chosen_key and chosen_key in recipes:
                 used[chosen_key] += 1
                 traits = recipes[chosen_key]["traits"]
@@ -153,7 +210,7 @@ def week(path, sunday, rotation=0):
     metadata = [dict(ref(recipes[k]),familiar=bool(counts[k]),assignments=counts[k],
                      last_planned=latest.get(k),cached=k in keys)
                 for k in sorted(used_refs) if k in recipes]
-    return {"start":sunday,"days":state,"strategies":scenarios,"recipes":metadata,
+    return {"start":sunday,"days":state,"strategies":scenarios,"recipes":metadata,"theme":theme,
             "confirmed": bool(confirmed and confirmed[0] == planner.revision([x["etag"] for x in state]))}
 
 
