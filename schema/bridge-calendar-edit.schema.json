@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cookidoo Bridge calendar edit",
+  "type": "object",
+  "required": ["day", "etag", "components", "locked"],
+  "additionalProperties": false,
+  "properties": {
+    "day": {"type": "string", "format": "date"},
+    "etag": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "locked": {"type": "boolean"},
+    "components": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["kind", "id", "title"],
+        "properties": {
+          "kind": {"enum": ["official", "created", "unknown"]},
+          "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,100}$"},
+          "title": {"type": "string", "minLength": 1, "maxLength": 500},
+          "portions": {"type": ["integer", "null"], "minimum": 1, "maximum": 100}
+        }
+      }
+    }
+  }
+}

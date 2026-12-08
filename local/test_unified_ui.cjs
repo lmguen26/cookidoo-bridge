@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
  try{
   const port=await Promise.race([once(proc.stdout,'data').then(([x])=>Number(x.toString().trim())),exited.then(()=>{throw Error('fixture exited')})]);
   browser=await chromium.launch();
-  const page=await browser.newPage();
+  const page=await browser.newPage({viewport:{width:390,height:844},acceptDownloads:true});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('http://127.0.0.1:'+port);
   await page.getByRole('link',{name:'Explorer · Collections · Calendrier'}).click();
@@ -48,6 +48,52 @@ with tempfile.TemporaryDirectory() as tmp:
   assert.ok(await page.locator('.draft-entry').count()>0);
   await page.getByRole('link',{name:'Accueil · Scénarios et analytique'}).click();
   await page.getByRole('heading',{name:'Scénarios',exact:true}).waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll('#home-week .kpi').length===7);
+  assert.equal(await page.locator('#home-week .kpi').count(),7);
+  await page.getByRole('link',{name:'Mes recettes',exact:true}).click();
+  await page.locator('#files').setInputFiles({name:'Fixture.cook',mimeType:'text/plain',
+   buffer:Buffer.from('---\ntitle: Repas synthétique\nservings: 4\n---\nAjouter @carotte{400%g}.')});
+  await page.getByRole('button',{name:'Importer',exact:true}).click();
+  await page.getByText('Version 1 importée').waitFor();
+  await page.getByRole('button',{name:'Fixture.cook · V1'}).click();
+  await page.getByLabel('J’ai vérifié les incertitudes').check();
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Exporter .cook'}).click();
+  assert.equal((await download).suggestedFilename(),'Fixture.cook');
+  await page.getByRole('button',{name:'Approuver et rendre disponible'}).click();
+  await page.getByText('Recette approuvée.').waitFor();
+  await page.getByRole('link',{name:'Planification',exact:true}).click();
+  await page.getByText('Calendrier SQLite actualisé.').waitFor();
+  const today=await page.evaluate(()=>{
+   const d=new Date();
+   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
+  });
+  await page.locator('[data-day="'+today+'"]').getByRole('button',{name:'Modifier'}).click();
+  await page.locator('#side').locator('option').filter({hasText:'Repas synthétique'}).waitFor({state:'attached'});
+  await page.locator('#side').selectOption({label:'Repas synthétique'});
+  await page.getByRole('button',{name:'Enregistrer',exact:true}).click();
+  await page.locator('[data-day="'+today+'"]').getByText('Compléments : Repas synthétique').waitFor();
+  await page.getByRole('link',{name:'Inventaire',exact:true}).click();
+  const ingredient=page.locator('#ingredient');
+  await ingredient.getByLabel('Nom français').fill('Carotte');
+  await ingredient.getByLabel('Unité canonique').fill('g');
+  await ingredient.getByLabel('Commerce préféré').fill('Maxi');
+  await page.getByRole('button',{name:'Enregistrer l’ingrédient'}).click();
+  await page.getByText('Ingrédient enregistré.').waitFor();
+  const stock=page.locator('#stock');
+  await stock.getByLabel('Ingrédient').selectOption({label:'Carotte'});
+  await stock.getByLabel('Type').selectOption('frozen');
+  await stock.getByLabel('Quantité').fill('100');
+  await stock.getByLabel('Unité').fill('g');
+  await stock.getByRole('button',{name:'Valider le stock'}).click();
+  await page.getByText('Stock validé.').waitFor();
+  await page.getByRole('link',{name:'Épicerie',exact:true}).click();
+  const product=page.getByText('Carotte — 300 g');
+  await product.click();
+  await page.getByLabel('Acheté',{exact:true}).check();
+  await page.getByRole('button',{name:'Enregistrer',exact:true}).click();
+  await page.getByText('✓ Carotte — 300 g').waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(errors,[]);
  }finally{if(browser)await browser.close();proc.stdin.end();const [code]=await exited;assert.equal(code,0)}
 }

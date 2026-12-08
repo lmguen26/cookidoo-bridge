@@ -176,16 +176,7 @@ def number(value):
     return None
 
 
-def ingredient_entries(c,ref):
-    if not ana.exists(c,"bridge_cook_document"):
-        return None,None,"cooklang"
-    document=c.execute("SELECT approved_version FROM bridge_cook_document WHERE id=?",(ref["id"],)).fetchone()
-    if not document or not document[0]:
-        return None,None,"cooklang"
-    row=get_version(c,ref["id"],document[0])
-    index=json.loads(row["indexed"])
-    _, servings=metadata(index,row["filename"])
-    rows=[]
+def indexed_ingredients(index):
     for item in index["parsed"]["ingredients"]:
         relation=item.get("relation",{}).get("relation",{})
         if relation.get("type")=="reference" and not item.get("reference"):
@@ -198,11 +189,60 @@ def ingredient_entries(c,ref):
         elif value.get("type")=="range":
             low=number(value["value"].get("start"))
             high=number(value["value"].get("end"))
-        rows.append({"name":item["name"],"unit":quantity.get("unit") or ("unité" if low is not None else None),
-                     "quantity":low,"quantity_max":high,"scalable":quantity.get("scalable",True),
-                     "original_description":value.get("value") if value.get("type")=="text" else item.get("note"),
-                     "subrecipe":bool(item.get("reference")),"approximate":value.get("type")=="text"})
-    return rows,servings,"cooklang"
+        yield {"name":item["name"],"unit":quantity.get("unit") or ("unité" if low is not None else None),
+               "quantity":low,"quantity_max":high,"scalable":quantity.get("scalable",True),
+               "original_description":value.get("value") if value.get("type")=="text" else item.get("note"),
+               "subrecipe":item.get("reference"),"approximate":value.get("type")=="text"}
+
+
+def approved_documents(c):
+    return list(c.execute("""SELECT v.document_id,v.filename,v.indexed FROM bridge_cook_document d
+            JOIN bridge_cook_version v ON v.document_id=d.id AND v.version=d.approved_version"""))
+
+
+def expand_subrecipes(row, documents, visited, budget):
+    index=json.loads(row["indexed"])
+    for item in indexed_ingredients(index):
+        if budget[0]<=0:
+            yield {**item,"subrecipe":True,"name":"Limite de composition atteinte"}
+            return
+        budget[0]-=1
+        ref=item["subrecipe"]
+        if not ref:
+            yield item
+            continue
+        # Explicit batch units have deterministic meaning. Parts, weights and unresolved paths need review.
+        candidates=[candidate for candidate in documents
+                    if candidate["filename"][:-5].casefold()==ref["name"].casefold()]
+        low,high=item["quantity"],item["quantity_max"]
+        if (len(candidates)!=1 or any(part!="." for part in ref["components"]) or
+            ana.norm(item["unit"] or "") not in ("batch","batches","lot","lots") or low is None
+            or candidates[0]["document_id"] in visited or len(visited)>=8):
+            yield item
+            continue
+        target=candidates[0]
+        for ingredient in expand_subrecipes(target,documents,(*visited,target["document_id"]),budget):
+            child_low,child_high=ingredient["quantity"],ingredient["quantity_max"]
+            if child_low is not None:
+                minimum=child_low*low
+                maximum=(child_high if child_high is not None else child_low)*(high if high is not None else low)
+                if maximum>1e9:
+                    yield item
+                    break
+                ingredient=dict(ingredient,quantity=minimum,quantity_max=maximum if minimum!=maximum else None)
+            yield dict(ingredient,scalable=item["scalable"],subrecipe_path=[
+                target["filename"],*ingredient.get("subrecipe_path",())])
+
+
+def ingredient_entries(c,ref):
+    if not ana.exists(c,"bridge_cook_document"):
+        return None,None,"cooklang"
+    documents=approved_documents(c)
+    document=next((row for row in documents if row["document_id"]==ref["id"]),None)
+    if document is None:
+        return None,None,"cooklang"
+    _,servings=metadata(json.loads(document["indexed"]),document["filename"])
+    return list(expand_subrecipes(document,documents,(ref["id"],),[2000])),servings,"cooklang"
 
 
 def rebuild(path):
@@ -210,8 +250,12 @@ def rebuild(path):
         mem.assert_schema(c)
         if not ana.exists(c,"bridge_cook_version"):
             return 0
-        documents=list(c.execute("SELECT document_id,version,original FROM bridge_cook_version"))
-    indexes=[(json.dumps(parse(raw)),identifier,version) for identifier,version,raw in documents]
+        documents=list(c.execute("SELECT document_id,version,original,fingerprint FROM bridge_cook_version"))
+    indexes=[]
+    for identifier,version,raw,fingerprint in documents:
+        if hashlib.sha256(raw).hexdigest()!=fingerprint:
+            raise ValueError("Empreinte d’un document Cooklang invalide")
+        indexes.append((json.dumps(parse(raw)),identifier,version))
     with mem.write(path) as c:
         c.executemany("UPDATE bridge_cook_version SET indexed=? WHERE document_id=? AND version=?",indexes)
     return len(indexes)

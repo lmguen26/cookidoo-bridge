@@ -1,8 +1,4 @@
-"""Single loopback server for the existing Cookidoo UI and local family planner.
-
-No remote write on startup, navigation, or import from SQLite. The legacy
-calendar preview/confirmation remains the only remote mutation path.
-"""
+"""Unified family workspace. Cookidoo additions require opt-in and a durable confirmation."""
 import argparse
 import datetime as dt
 import getpass
@@ -27,6 +23,7 @@ import workspace_pages
 import family_needs as needs
 import family_supply as supply
 import family_cooklang as cooklang
+import family_catalog as catalog
 import family_release
 
 HOST="127.0.0.1"
@@ -214,10 +211,10 @@ function planRecipe(r){
 """
 def page_explorer(token,admin=True):
     page=legacy.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token))
-    page=page.replace("V0.6.4.3 · session locale","V0.6.6.2 · Explorer")
+    page=page.replace("V0.6.4.3 · session locale","V0.8.0 · Explorer")
     page=page.replace("</header>","</header>"+NAV+CONNECT,1)
     page=page.replace("nav.append(compareWeek,compareAll,syncWeek,syncAll);",
-        "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan,compareWeek,compareAll,syncWeek,syncAll);",1)
+        "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan);",1)
     page=page.replace("bar.append(choose,b,plan);","const direct=node('button','Planifier dans SQLite');direct.onclick=()=>planRecipe(r);bar.append(choose,b,direct);")
     return page.replace("journalRender();\nvoid showWeek(isoLocal(new Date()));","journalRender();\n"+IMPORT_JS+PLAN_RECIPE_JS+("const canConnect="+json.dumps(admin)+";")+CONNECT_JS+"void showWeek(isoLocal(new Date()));",1)
 
@@ -259,7 +256,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 return
             if route.path=="/":
                 page=analytics.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(page_token)).replace("RIGHTS_PLACEHOLDER",json.dumps({"admin":not https_host or self.role()=="admin","mobile":bool(https_host)}))
-                page=page.replace("V0.6.6 ·","V0.6.6.2 ·",1).replace("</header>","</header>"+NAV,1)
+                page=page.replace("V0.6.6 ·","V0.8.0 ·",1).replace("</header>","</header>"+NAV,1)
                 page=page.replace('<section><h2>Scénarios</h2>',HOME_CALENDAR+'<section><h2>Scénarios</h2>',1)
                 page=page.replace("</script>",HOME_JS+"</script>",1)
                 self.html_page(page);return
@@ -335,7 +332,9 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                     self.result({"error":"Utiliser la synchronisation du calendrier SQLite."},403);return
                 if not connection.connected:
                     self.result({"error":"Connecter Cookidoo pour utiliser cette fonction."},409);return
-                self.result(connection.run(action,args))
+                result=connection.run(action,args)
+                catalog.remember_browsed(path,action,result)
+                self.result(result)
             except calendar.Conflict as e:
                 self.result({"error":str(e)},409)
             except ValueError as e:
@@ -352,6 +351,8 @@ def main():
                    help="Sauvegarder et migrer SQLite, puis quitter")
     p.add_argument("--login",action="store_true",help="Connexion préalable facultative dans le terminal")
     p.add_argument("--listen",default=HOST)
+    p.add_argument("--rebuild-cooklang-index",action="store_true",
+                   help="Recalculer l’index depuis les documents .cook, puis quitter")
     p.add_argument("--enable-cookidoo-sync",action="store_true",help="Autoriser les ajouts après confirmation explicite")
     p.add_argument("--port",type=int,default=PORT)
     p.add_argument("--https-host")
@@ -368,6 +369,9 @@ def main():
     backup = family_release.prepare(a.db)
     if backup:
         print("Sauvegarde SQLite vérifiée :",backup,flush=True)
+    if a.rebuild_cooklang_index:
+        print("Versions Cooklang réindexées :",cooklang.rebuild(a.db),flush=True)
+        return
     if a.prepare_only:
         print("Migrations et intégrité SQLite vérifiées.",flush=True)
         return

@@ -133,6 +133,13 @@ class FamilyV080Tests(unittest.TestCase):
         self.assertTrue(any(r.get("purchased") for r in supply.supply(self.path,TODAY,3)["shopping"]))
         self.assertEqual(supply.inventory(self.path)["stock"][0]["quantity"],500)
 
+    def test_stock_lot_cannot_satisfy_two_dimensions(self):
+        item={"ingredient_id":"poulet","mode":"frozen","review_due":False,"unit":"g","quantity":500,
+              "pieces":2,"piece_weight_g":250}
+        demands=[{"ingredient_id":"poulet","unit":unit,"known_min":1} for unit in ("g","unité")]
+        self.assertEqual(supply.allocation([item],demands,{"poulet":{"unit":"g"}}),{("poulet","g"):500})
+        self.assertEqual(supply.allocation([item],demands[1:],{}),{("poulet","unité"):2})
+
     def test_official_cookcli_versioning_approval_export_and_planning(self):
         document={"filename":"Repas.cook","content":DOCUMENT,"source":"photo"}
         created,=cook.ingest(self.path,[document])
@@ -158,3 +165,15 @@ class FamilyV080Tests(unittest.TestCase):
         self.assertEqual(sync.preview(self.path,remote,TODAY,"test")["status"],"local_only")
         self.assertEqual(remote.calls,0)
         self.assertTrue(mem.verify(self.path))
+
+    def test_explicit_cooklang_subrecipe_batches_consolidate(self):
+        docs=cook.ingest(self.path,[
+            {"filename":"Sauce.cook","content":"Mélanger @oignon{100%g}."},
+            {"filename":"Soupe.cook","content":"Incorporer @./Sauce{2%lots}."}])
+        for doc in docs:
+            cook.approval(self.path,{"id":doc["id"],"version":1,"revision":1,"reviewed":True})
+        self.edit(TODAY,next(ref for ref in cal.candidates(self.path) if ref["id"]==docs[1]["id"]))
+        result=needs.needs(self.path,TODAY,3)
+        self.assertEqual(result["missing_recipes"],[])
+        self.assertEqual(result["ingredients"][0]["known_min"],200)
+        self.assertEqual(result["ingredients"][0]["sources"][0]["subrecipe_path"],["Sauce.cook"])

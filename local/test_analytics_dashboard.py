@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 import family_memory as m
 import analytics_dashboard as d
 import family_access as access
+import unified_bridge as unified
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -37,6 +38,12 @@ class DashboardTests(unittest.TestCase):
 
 
     def test_https_auth_role_origin_and_revocation(self):
+        self.qualify_https(False)
+
+    def test_unified_https_two_accounts_and_stale_calendar_edit(self):
+        self.qualify_https(True)
+
+    def qualify_https(self, integrated):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             db = m.initialize(root / "family.sqlite3")
@@ -56,7 +63,12 @@ class DashboardTests(unittest.TestCase):
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             tls.load_cert_chain(cert_file, key_file)
             client_tls = ssl.create_default_context(cafile=str(cert_file))
-            with d.dashboard_server(db, "127.0.0.1", 0, "127.0.0.1", tls) as server:
+            factory = None
+            if integrated:
+                access.set_account(db,"admin","synthetic-admin-pass","admin")
+                connection = unified.LocalConnection()
+                factory = lambda port: unified.handler(db,connection,port,"synthetic-token","127.0.0.1")
+            with d.dashboard_server(db, "127.0.0.1", 0, "127.0.0.1", tls, factory) as server:
                 worker = threading.Thread(target=server.serve_forever)
                 worker.start()
                 port = server.server_port
@@ -84,6 +96,21 @@ class DashboardTests(unittest.TestCase):
                     self.assertEqual(request("GET", "/analytics", headers=auth)[0], 200)
                     self.assertEqual(request("POST", "/profile", {}, auth)[0], 403)
                     self.assertEqual(request("POST", "/meal-lock", {"day": "2025-01-01"}, auth)[0], 200)
+                    if integrated:
+                        status,second,_=request("POST","/login",
+                            {"username":"admin","password":"synthetic-admin-pass"},{"Origin":origin})
+                        self.assertEqual(status,200)
+                        admin={"Cookie":second["Set-Cookie"].split(";",1)[0],"Origin":origin}
+                        self.assertEqual(request("POST","/ingredients",{"name":"Pomme"},auth)[0],403)
+                        self.assertEqual(request("POST","/ingredients",{"name":"Pomme"},admin)[0],200)
+                        self.assertEqual(request("POST","/sync-confirm",{"id":"x"},admin)[0],403)
+                        day=dt.date.today().isoformat()
+                        route=f"/calendar-local?start={day}&end={day}"
+                        _,_,initial=request("GET",route,headers=auth)
+                        change={"day":day,"etag":json.loads(initial)["days"][0]["etag"],"components":[
+                            {"kind":"official","id":"r12","title":"Dîner synthétique"}],"locked":False}
+                        self.assertEqual(request("POST","/calendar-edit",change,auth)[0],200)
+                        self.assertEqual(request("POST","/calendar-edit",change,admin)[0],409)
                     access.revoke_user(db, "planner")
                     self.assertEqual(request("GET", "/analytics", headers=auth)[0], 401)
                 finally:

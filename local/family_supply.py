@@ -89,18 +89,36 @@ def inventory(path):
         return {"ingredients":list(ingredients.values()),"stock":stocks(c)}
 
 
-def availability(need,stock):
-    same = [row for row in stock if row["ingredient_id"] == need["ingredient_id"]]
-    matching = []
-    for row in same:
+def allocation(stock, requirements, ingredients):
+    requested = {}
+    for row in requirements:
+        if row["known_min"] is not None:
+            requested.setdefault(row["ingredient_id"],set()).add(row["unit"])
+    totals = {}
+    for row in stock:
         if row["mode"] != "frozen" or row["review_due"]:
             continue
-        if row["unit"] == need["unit"] and row["quantity"] is not None:
-            matching.append(row["quantity"])
-        elif need["unit"] == "unité" and row["pieces"] is not None:
-            matching.append(row["pieces"])
+        identifier = row["ingredient_id"]
+        amounts = {}
+        if row["quantity"] is not None:
+            amounts[row["unit"]] = row["quantity"]
+        if row["pieces"] is not None:
+            amounts.setdefault("unité",row["pieces"])
+            if row["piece_weight_g"] is not None:
+                amounts.setdefault("g",row["pieces"]*row["piece_weight_g"])
+        units = [candidate for candidate in amounts if candidate in requested.get(identifier,())]
+        if units:
+            preferred = ingredients.get(identifier,{}).get("unit")
+            unit = preferred if preferred in units else units[0]
+            key = identifier,unit
+            totals[key] = totals.get(key,0)+amounts[unit]
+    return totals
+
+
+def availability(need,stock,allocated):
+    same = [row for row in stock if row["ingredient_id"] == need["ingredient_id"]]
     pantry = next((row["level"] for row in same if row["mode"]=="pantry" and not row["review_due"]), None)
-    available = sum(matching) if matching else (0 if pantry=="absent" else None)
+    available = allocated.get((need["ingredient_id"],need["unit"]),0 if pantry=="absent" else None)
     low, high = need["known_min"], need["known_max"]
     if available is None or low is None:
         status = "missing" if pantry=="absent" else "unknown"
@@ -118,13 +136,15 @@ def supply(path,start,days):
         c.execute("BEGIN")
         report = needs.consolidate(c,start,days)
         stock = stocks(c)
+        ingredients,_,_=needs.registry(c)
+        allocated=allocation(stock,report["ingredients"],ingredients)
         edits = {}
         if ana.exists(c,"bridge_shopping"):
             edits = {key:dict(json.loads(payload),revision=rev) for key,payload,rev in c.execute(
                 "SELECT key,document,revision FROM bridge_shopping WHERE start=? AND days=?", (start,days))}
         shopping = []
         for need in report["ingredients"]:
-            forecast = availability(need,stock)
+            forecast = availability(need,stock,allocated)
             edit = edits.pop(need["key"],{})
             shopping.append({**need,**forecast,"revision":0,**edit})
         for key,edit in edits.items():
@@ -143,7 +163,8 @@ def save_item(path,data):
     values = {}
     for field in ("name","store","category","display_unit"):
         if field in data:
-            values[field] = needs.text(data[field],500) if data[field] else None
+            if data[field] or field in ("store","display_unit"):
+                values[field] = needs.text(data[field],500) if data[field] else None
     if key.startswith("manual:") and not values.get("name"):
         raise ValueError("Nom requis")
     for field in ("validated","purchased"):

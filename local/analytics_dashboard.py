@@ -72,10 +72,12 @@ async function plan(){
    const box=el('details');box.open=mode==='continuity';box.append(el('summary',modes[mode]));
    table(box,['Date','Repas','Action'],meals.map(m=>{
     const cell=el('div');cell.append(el('strong',m.main?.title??'—'));
-    if(m.side)cell.append(el('p',m.side.title+' (association historique)'));
+    if(m.preserved){for(const item of (m.components||[]).slice(1))cell.append(el('p',item.title));
+     cell.append(el('small','Repas existant conservé'));
+    }else if(m.side)cell.append(el('p',m.side.title+' (association historique)'));
     for(const warning of m.warnings)cell.append(el('p',warnings[warning]??warning));
     const button=el('button',m.locked?'Déverrouiller':'Verrouiller','secondary');
-    button.type='button';button.disabled=!m.main;button.onclick=async()=>{
+    button.type='button';button.disabled=!m.main||(m.preserved&&!m.locked);button.onclick=async()=>{
      button.disabled=true;
      try{await api('/meal-lock',{day:m.date,...(m.locked?{}:{kind:m.main.kind,id:m.main.id})});await plan()}
      catch(e){status.textContent=e.message;button.disabled=false}

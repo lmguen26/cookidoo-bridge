@@ -13,3 +13,7 @@ Enter credentials only at the terminal prompt. Local browser opens at http://127
 ## V0.6.6
 
 Voir [installation, planification locale et protocole de qualification](../docs/BRIDGE_V066.md).
+
+## V0.8.0
+
+Le point d’entrée est `local/unified_bridge.py`. Voir le [guide V0.8.0](../docs/BRIDGE_V080.md).

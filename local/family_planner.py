@@ -188,7 +188,14 @@ def snapshot(path, start, end):
             names = {alias for alias, identity in aliases.items() if identity in confirmed}
             names.update(analytics.norm(ingredients[i]["name"]) for i in confirmed)
             profile["available_ingredients"] = sorted(names | set(profile.get("available_ingredients",())))
-        return recipes, history, locks, profile
+        persisted = {}
+        if analytics.exists(c, "bridge_selected_meal"):
+            from family_calendar import read_day
+            for (day,) in c.execute("SELECT day FROM bridge_selected_meal WHERE day BETWEEN ? AND ?", (start,end)):
+                state = read_day(c,day)
+                if state["components"] or state["source"] in ("manual","legacy_import"):
+                    persisted[day] = state
+        return recipes, history, locks, profile, persisted
 
 
 def signals(history, start, recipes):
@@ -258,7 +265,7 @@ def generate(path, start_day, days=7):
     if type(days) is not int or not 1 <= days <= 90:
         raise ValueError("Horizon de 1 à 90 jours requis")
     end = (start + dt.timedelta(days=days-1)).isoformat()
-    recipes, history, locks, profile = snapshot(path, start_day, end)
+    recipes, history, locks, profile, persisted = snapshot(path, start_day, end)
     frequency, latest, months, pairs = signals(history, start, recipes)
     scenarios = {}
     for mode, novel_days in MODES.items():
@@ -274,6 +281,16 @@ def generate(path, start_day, days=7):
             key = locks.get(day)
             meal = {"date": day, "context": context.get("kind"), "locked": key is not None,
                     "main": None, "side": None, "warnings": []}
+            existing = persisted.get(day)
+            if existing:
+                meal.update(main=existing["main"],side=existing["side"],components=existing["components"],
+                            preserved=True, warnings=["locked_recipe_conflicts_with_profile"] if existing["lock_conflict"] else [])
+                if existing["main"]:
+                    ref=(existing["main"]["kind"],existing["main"]["id"])
+                    meal["familiar"]=ref in latest
+                    used[ref]+=1
+                meals.append(meal)
+                continue
             if key is None and context.get("kind") not in ("travel", "absence"):
                 candidates = []
                 for ref, recipe in recipes.items():

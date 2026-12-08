@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cookidoo Bridge Cooklang inbox",
+  "type": "object",
+  "required": ["documents"],
+  "additionalProperties": false,
+  "properties": {
+    "documents": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["filename", "content"],
+        "dependentRequired": {"id": ["revision"], "revision": ["id"]},
+        "properties": {
+          "filename": {"type": "string", "maxLength": 180, "pattern": "^[^/:\\\\]+\\.[cC][oO][oO][kK]$"},
+          "content": {"type": "string", "minLength": 1, "maxLength": 65536},
+          "source": {"enum": ["book", "photo", "website", "personal", "chat", "adapted", "other"]},
+          "note": {"type": "string", "maxLength": 1000},
+          "id": {"type": "string", "pattern": "^cook-[a-f0-9]{28}$"},
+          "revision": {"type": "integer", "minimum": 1}
+        }
+      }
+    }
+  }
+}

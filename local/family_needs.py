@@ -155,6 +155,7 @@ def consolidate(c, start, days):
                 row["approximate"] |= item.get("quantity_status") == "parsed_needs_review" or bool(item.get("approximate"))
                 row["sources"].append({**origin,"name":name,"source_id":item.get("source_id"),
                     "original":item.get("original_description"),"input_unit":item.get("unit"),
+                    "subrecipe_path":item.get("subrecipe_path",[]),
                     "input_min":low,"input_max":high,"min":normalized_low,"max":normalized_high})
     return {"start":start,"end":end,"days":days,"ingredients":sorted(groups.values(),key=lambda x:(x["name"],x["unit"] or "")),
             "missing_recipes":missing}
