@@ -43,7 +43,7 @@ def validate_draft(payload: dict[str, Any]):
     from cookidough_mcp.models import CustomRecipeDraft
     from cookidough_mcp.quality import QualityScorer
     draft = CustomRecipeDraft.model_validate(payload)
-    return draft, QualityScorer().score(draft)
+    return draft, QualityScorer(threshold=70).score(draft)
 
 
 def sdk_contract():
