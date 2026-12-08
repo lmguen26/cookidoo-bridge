@@ -23,7 +23,14 @@ OVERVIEW = """
 <section class="ui-panel"><h2>Administration</h2><details><summary>Outils avancés</summary><div class="line">
 <a href="/plus/analytique#settings">Profil avancé</a><a href="/inventory#registry">Référentiel des ingrédients</a>
 <a href="/explorer?historique=1">Récupérer les anciens brouillons</a></div></details>
-<details id="account-panel" hidden><summary>Comptes du foyer</summary><div id="account-list"></div><p id="account-message" role="status"></p></details>
+<details id="account-panel" hidden><summary>Comptes du foyer</summary><div id="account-list"></div>
+<details><summary>Créer ou réinitialiser un compte</summary>
+<form id="account-form"><label>Identifiant<input name="username" required maxlength="40" pattern="[a-z0-9][a-z0-9_-]{0,39}" autocomplete="off"></label>
+<label>Rôle<select name="role"><option value="planner">Planificateur</option><option value="admin">Administrateur</option></select></label>
+<label>Mot de passe<input type="password" name="password" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+<label>Confirmer le mot de passe<input type="password" name="confirmation" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+<label><input type="checkbox" name="reset">Autoriser la réinitialisation si le compte existe</label><button>Enregistrer le compte</button></form></details>
+<p id="account-message" role="status"></p></details>
 <button id="more-logout" type="button" class="secondary" hidden>Fermer ma session</button></section>
 </div>
 """
@@ -59,8 +66,9 @@ if(accessRights.admin){
   }catch(error){id('profile-message').textContent=error.message}finally{button.disabled=false}
  };
  id('account-panel').hidden=false;
- void moreRequest('/account-list').then(rows=>{
-  const container=id('account-list');
+ async function loadAccounts(){
+  const rows=await moreRequest('/account-list');
+  const container=id('account-list');container.replaceChildren();
   if(!rows.length)container.append(moreElement('p','Aucun compte HTTPS configuré. La gestion des comptes reste disponible sur le PC.'));
   for(const row of rows){
    const line=moreElement('p',row.name+' · '+(row.role==='admin'?'Administrateur':'Planificateur')+' ');
@@ -71,7 +79,14 @@ if(accessRights.admin){
     catch(error){id('account-message').textContent=error.message}finally{control.disabled=false}
    }));container.append(line);
   }
- }).catch(error=>id('account-message').textContent=error.message);
+ }
+ void loadAccounts().catch(error=>id('account-message').textContent=error.message);
+ id('account-form').onsubmit=async e=>{
+  e.preventDefault();const form=e.currentTarget,button=form.querySelector('button');button.disabled=true;
+  const data=Object.fromEntries(new FormData(form));data.reset=!!data.reset;
+  try{await moreRequest('/account-set',data);form.reset();await loadAccounts();id('account-message').textContent='Compte enregistré.'}
+  catch(error){id('account-message').textContent=error.message}finally{button.disabled=false}
+ };
 }
 id('more-logout').hidden=!accessRights.mobile;
 id('more-logout').onclick=async()=>{await moreRequest('/logout',{});location.href='/'};
@@ -94,3 +109,11 @@ def analytical(token, admin, mobile):
     script=script.replace("TOKEN_PLACEHOLDER",json.dumps(token)).replace(
         "RIGHTS_PLACEHOLDER",json.dumps({"admin":admin,"mobile":mobile}))
     return bridge_ui.page("Analytique","more",token,'<h1>Analytique</h1><div class="ui-panel">'+content+'</div>',script)
+
+
+def login(token):
+    source=analytics_dashboard.LOGIN
+    form=source[source.index("<form"):source.index("<script>")]
+    script=source[source.index("<script>")+len("<script>"):source.index("</script>")]
+    content='<h1>Connexion</h1><section class="ui-panel">'+form+'</section>'
+    return bridge_ui.page("Connexion","",token,content,script)

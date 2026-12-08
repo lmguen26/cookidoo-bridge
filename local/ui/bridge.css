@@ -125,3 +125,24 @@ dialog #supper-search-results{display:grid;gap:.4rem;margin:.5rem 0}
 #supper-editor #supper-edit-list .ui-panel{padding:.6rem;margin:.5rem 0}
 .shopping-row details[open] summary{font-weight:750}
 .ui-status[role=status]{min-height:0}
+main.ui-main>.ui-hero{background:var(--deep);border:0;padding:clamp(1.1rem,4vw,3rem);color:#fffdf5}
+.ui-day-nav button[data-state=chosen] span:first-child::after,.ui-day-nav button[data-state=locked] span:first-child::after{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;margin-left:3px;background:#447b50;vertical-align:middle}
+.ui-day-nav button[data-state=locked] span:first-child::after{background:var(--accent)}
+.ui-jump{position:relative}
+.ui-jump[open]{flex-basis:100%}
+.ui-jump summary{padding:.55rem .3rem}
+@media(max-width:560px){
+ main.ui-main>.ui-hero{padding:.9rem 1rem}.ui-hero h1{font-size:2.2rem}.ui-week-summary{margin-top:.65rem}
+ .ui-hero .ui-actions{gap:.4rem}.ui-hero .ui-actions button{flex:1 1 auto}
+ .ui-jump{margin-left:auto}
+}
+#plan{gap:.5rem}
+#plan .ui-jump summary{min-height:44px}
+@media(max-width:410px){#plan button,#plan select{padding-inline:.55rem}.ui-week-summary{gap:.35rem}.ui-week-summary span{font-size:.76rem;padding:.25rem .5rem}}
+form>label,.line>label{min-inline-size:0;max-inline-size:100%}
+input[type=date],input[type=email],input[type=search],input[type=password],input[type=text]{min-inline-size:0}
+#stock>label select,#ingredient input,#stock input,#manual input,#upload input{inline-size:100%;min-inline-size:0;max-inline-size:100%}
+#stock>button,#ingredient>button{flex-shrink:1}
+label{grid-template-columns:minmax(0,1fr)}
+label>input:not([type=checkbox]),label>select,label>textarea{width:100%;min-inline-size:0;max-inline-size:100%}
+#quick-profile>label,#more-connect>label,#account-form>label{flex:1 1 10rem}

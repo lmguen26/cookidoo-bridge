@@ -33,7 +33,7 @@ def user_value(username):
     return username
 
 
-def set_account(path, username, password, role):
+def set_account(path, username, password, role, *, allow_reset=True):
     username = user_value(username)
     if role not in ("admin", "planner") or not isinstance(password, str) or not 12 <= len(password) <= 256:
         raise ValueError("Mot de passe de 12 à 256 caractères requis")
@@ -41,6 +41,8 @@ def set_account(path, username, password, role):
     verifier = derive(password, salt)
     with mem.write(path) as c:
         migrate(c, 4, SCHEMA)
+        if not allow_reset and c.execute("SELECT 1 FROM bridge_account WHERE name=?",(username,)).fetchone():
+            raise ValueError("Ce compte existe déjà. Autorisez explicitement la réinitialisation.")
         c.execute("""INSERT INTO bridge_account VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET
           salt=excluded.salt,verifier=excluded.verifier,role=excluded.role""", (username, salt, verifier, role))
         c.execute("DELETE FROM bridge_session WHERE username=?", (username,))

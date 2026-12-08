@@ -1,4 +1,4 @@
-const {chromium}=require('playwright');
+const {chromium,webkit}=require('playwright');
 const assert=require('node:assert/strict');
 const {spawn}=require('node:child_process');
 const {once}=require('node:events');
@@ -48,86 +48,107 @@ with tempfile.TemporaryDirectory() as tmp:
  const exited=once(proc,'exit');let browser;
  try{
   const port=await Promise.race([once(proc.stdout,'data').then(([x])=>Number(x.toString().trim())),exited.then(()=>{throw Error('fixture exited')})]);
-  browser=await chromium.launch();
+  browser=await (process.env.BRIDGE_BROWSER==='webkit'?webkit:chromium).launch();
   const page=await browser.newPage({viewport:{width:390,height:844},acceptDownloads:true});
   await page.route('https://assets.tmecosys.com/synthetic-supper.png',route=>route.fulfill({
    contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jC5kAAAAASUVORK5CYII=','base64')
   }));
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('http://127.0.0.1:'+port);
-  await page.getByRole('link',{name:'Explorer · Collections · Calendrier'}).click();
+  const base='http://127.0.0.1:'+port;
+  const nav=page.getByRole('navigation',{name:'Navigation principale'});
+  await page.goto(base+'/');
+  await page.getByRole('heading',{name:'Ma semaine',exact:true}).waitFor();
+  assert.equal(await nav.getByRole('link').count(),5);
+  await page.goto(base+'/explorer?historique=1');
   await page.getByText('Semaine lue dans Cookidoo').waitFor();
   await page.getByRole('button',{name:'Importer le plan SQLite'}).click();
   await page.getByRole('button',{name:/Importer \d+ plat\(s\) dans le brouillon/}).click();
   await page.getByText('Import local terminé — aucune écriture Cookidoo.').waitFor();
   assert.ok(await page.locator('.draft-entry').count()>0);
-  await page.getByRole('link',{name:'Accueil · Scénarios et analytique'}).click();
-  await page.getByRole('heading',{name:'Scénarios',exact:true}).waitFor();
+  await page.goto(base+'/');
   await page.getByRole('button',{name:'Semaine suivante',exact:true}).click();
-  const day=page.locator('.supper-day').first();
+  await page.getByRole('button',{name:'Semaine suivante',exact:true}).click();
+  const day=page.locator('.ui-supper-day');
   await day.getByRole('button',{name:'Choisir B',exact:true}).waitFor();
-  await page.waitForFunction(()=>document.querySelectorAll('.supper-option').length===14);
+  assert.equal(await page.locator('.supper-option').count(),2);
+  assert.equal(await page.locator('#supper-days button').count(),7);
   const first=day.locator('.supper-option').first();
   const second=day.locator('.supper-option').nth(1);
   const savedTitle=await first.locator('.supper-recipe h4').textContent();
   const link=first.getByRole('link',{name:'Ouvrir dans Cookidoo'});
-  await link.waitFor();
   assert.match(await link.getAttribute('href'),/^https:\/\/cookidoo.ca\/(recipes\/recipe|created-recipes)\/fr-CA\//);
   assert.equal(await link.getAttribute('target'),'_blank');
-  await first.getByRole('button',{name:'Détails',exact:true}).click();
-  await page.locator('#supper-details').getByText(savedTitle,{exact:true}).waitFor();
-  await page.getByRole('button',{name:'Fermer la fiche',exact:true}).click();
+  const open=first.getByRole('button',{name:'Voir la recette',exact:true});
+  await open.focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#bridge-recipe-dialog').getByText(savedTitle,{exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#bridge-recipe-dialog').waitFor({state:'hidden'});
+  await page.waitForFunction(()=>document.activeElement?.textContent==='Voir la recette');
   const keptTitle=await second.locator('.supper-recipe h4').textContent();
   await day.getByText('30 min au total',{exact:true}).first().waitFor();
+  const selectedDay=await day.getAttribute('data-supper-day');
   await second.getByRole('button',{name:'Choisir B',exact:true}).click();
+  await page.locator('#supper-days button[data-day="'+selectedDay+'"][data-state=chosen]').waitFor();
+  await page.locator('#supper-days button[data-day="'+selectedDay+'"]').click();
   await day.locator('.supper-picked').getByText(keptTitle,{exact:true}).waitFor();
+  assert.equal(await day.locator('.supper-option').count(),0);
+  await day.getByRole('button',{name:'Voir les alternatives'}).click();
+  await day.getByRole('button',{name:'Masquer les alternatives'}).waitFor();
   await day.getByRole('button',{name:'Verrouiller',exact:true}).click();
   await day.getByText('Souper verrouillé',{exact:true}).waitFor();
   await page.locator('#supper-mode').selectOption('discovery');
   await page.getByRole('button',{name:'Régénérer les propositions',exact:true}).click();
   await day.locator('.supper-picked').getByText(keptTitle,{exact:true}).waitFor();
-  await page.getByRole('button',{name:'Confirmer la semaine',exact:true}).click();
+  await page.getByRole('button',{name:'Confirmer ma semaine',exact:true}).click();
   await page.getByText('Semaine confirmée.',{exact:true}).waitFor();
-  const week=await page.locator('#plan-start').inputValue();
   await page.reload();
-  await page.locator('#plan-start').fill(week);
-  await page.getByRole('button',{name:'Afficher',exact:true}).click();
   await day.locator('.supper-picked').getByText(keptTitle,{exact:true}).waitFor();
   await page.getByText('Semaine confirmée.',{exact:true}).waitFor();
-  const cached=page.locator('.supper-recipe').filter({has:page.getByRole('heading',{name:'Soupe synthétique',exact:true})}).first();
+  await nav.getByRole('link',{name:'Recettes',exact:true}).click();
+  const cached=page.locator('.ui-recipe').filter({has:page.getByRole('heading',{name:'Soupe synthétique',exact:true})}).first();
   await cached.scrollIntoViewIfNeeded();
   await cached.locator('img').waitFor({state:'attached'});
-  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.supper-recipe img')).some(img=>img.naturalWidth>0));
-  await cached.getByRole('button',{name:'Détails',exact:true}).click();
-  await page.locator('#supper-details').getByText('Carotte de test · 100 g',{exact:true}).waitFor();
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.ui-recipe img')).some(img=>img.naturalWidth>0));
+  const missing=page.locator('.ui-recipe').filter({has:page.getByRole('heading',{name:'Rôti synthétique',exact:true})}).first();
+  await missing.locator('.ui-photo-placeholder').waitFor();
+  await cached.getByRole('button',{name:'Voir la recette',exact:true}).click();
+  await page.locator('#bridge-recipe-dialog').getByText('Carotte de test · 100 g',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Fermer la fiche',exact:true}).click();
 
-  await page.waitForFunction(()=>document.querySelectorAll('#home-week .kpi').length===7);
-  assert.equal(await page.locator('#home-week .kpi').count(),7);
-  await page.getByRole('link',{name:'Mes recettes',exact:true}).click();
+  await page.getByRole('link',{name:'Recettes personnelles',exact:true}).click();
+  await page.getByText('Importer une recette',{exact:true}).click();
   await page.locator('#files').setInputFiles({name:'Fixture.cook',mimeType:'text/plain',
    buffer:Buffer.from('---\ntitle: Repas synthétique\nservings: 4\n---\nAjouter @carotte{400%g}.')});
   await page.getByRole('button',{name:'Importer',exact:true}).click();
   await page.getByText('Version 1 importée').waitFor();
-  await page.getByRole('button',{name:'Fixture.cook · V1'}).click();
+  await page.locator('#versions').getByRole('button',{name:'Voir la recette'}).click();
   await page.getByLabel('J’ai vérifié les incertitudes').check();
   const download=page.waitForEvent('download');
   await page.getByRole('button',{name:'Exporter .cook'}).click();
   assert.equal((await download).suggestedFilename(),'Fixture.cook');
   await page.getByRole('button',{name:'Approuver et rendre disponible'}).click();
   await page.getByText('Recette approuvée.').waitFor();
-  await page.getByRole('link',{name:'Planification',exact:true}).click();
-  await page.getByText('Calendrier SQLite actualisé.').waitFor();
-  const today=await page.evaluate(()=>{
-   const d=new Date();
-   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
-  });
-  await page.locator('[data-day="'+today+'"]').getByRole('button',{name:'Modifier'}).click();
-  await page.locator('#side').locator('option').filter({hasText:'Repas synthétique'}).waitFor({state:'attached'});
-  await page.locator('#side').selectOption({label:'Repas synthétique'});
-  await page.getByRole('button',{name:'Enregistrer',exact:true}).click();
-  await page.locator('[data-day="'+today+'"]').getByText('Compléments : Repas synthétique').waitFor();
+  await nav.getByRole('link',{name:'Ma semaine',exact:true}).click();
+  await page.getByRole('button',{name:'Modifier le repas',exact:true}).click();
+  await page.locator('#supper-query').fill('Repas synthétique');
+  await page.locator('#supper-search').getByRole('button',{name:'Rechercher',exact:true}).click();
+  await page.locator('#supper-search-results').getByRole('button',{name:'Ajouter au souper',exact:true}).click();
+  await page.getByRole('button',{name:'Enregistrer le souper',exact:true}).click();
+  await page.locator('.supper-picked').getByText('Repas synthétique',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Modifier le repas',exact:true}).click();
+  await page.getByRole('button',{name:'Remplacer l’accompagnement',exact:true}).click();
+  await page.locator('#supper-query').fill('Repas synthétique');
+  await page.locator('#supper-search').getByRole('button',{name:'Rechercher',exact:true}).click();
+  await page.locator('#supper-search-results .ui-recipe').filter({hasText:'Repas synthétique'}).getByRole('button',{name:'Remplacer',exact:true}).click();
+  await page.getByRole('button',{name:'Enregistrer le souper',exact:true}).click();
+  await page.locator('.supper-picked').getByText('Repas synthétique',{exact:true}).waitFor();
+  await nav.getByRole('link',{name:'Plus',exact:true}).click();
+  await page.getByRole('link',{name:'Comparer avec Cookidoo',exact:true}).click();
+  await page.getByText('Calendrier actualisé.').waitFor();
+  await page.locator('[data-day] .ui-recipe').filter({hasText:'Repas synthétique'}).first().waitFor();
   await page.getByRole('link',{name:'Inventaire',exact:true}).click();
+  await page.getByText('Référentiel des ingrédients',{exact:true}).click();
   const ingredient=page.locator('#ingredient');
   await ingredient.getByLabel('Nom français').fill('Carotte');
   await ingredient.getByLabel('Unité canonique').fill('g');
@@ -142,13 +163,26 @@ with tempfile.TemporaryDirectory() as tmp:
   await stock.getByRole('button',{name:'Valider le stock'}).click();
   await page.getByText('Stock validé.').waitFor();
   await page.getByRole('link',{name:'Épicerie',exact:true}).click();
-  const product=page.getByText('Carotte — 300 g');
-  await product.click();
-  const purchase=product.locator('..');
-  await purchase.getByLabel('Acheté',{exact:true}).check();
-  await purchase.getByRole('button',{name:'Enregistrer',exact:true}).click();
-  await page.getByText('✓ Carotte — 300 g').waitFor();
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  const product=page.locator('.shopping-row').filter({hasText:'Carotte — 300 g'});
+  await product.getByRole('checkbox',{name:'Acheté : Carotte',exact:true}).check();
+  await product.locator('[aria-label="Acheté : Carotte"]:checked').waitFor();
+  await page.getByText(/^1 \/ [0-9]+ achetés$/).waitFor();
+  await page.reload();
+  await page.getByRole('checkbox',{name:'Acheté : Carotte',exact:true}).waitFor();
+  assert.equal(await page.getByRole('checkbox',{name:'Acheté : Carotte',exact:true}).isChecked(),true);
+  for(const width of [375,390,430,768,1024,1440]){
+   await page.setViewportSize({width,height:844});
+   for(const route of ['/','/explorer','/shopping','/inventory','/cooklang','/plus','/plus/analytique']){
+    await page.goto(base+route);
+    const overflow=await page.evaluate(()=>{
+     if(document.documentElement.scrollWidth<=innerWidth)return [];
+     return [...document.querySelectorAll('body *')].filter(x=>x.getBoundingClientRect().right>innerWidth+1).slice(0,10)
+      .map(x=>[x.tagName,x.id||x.name||x.className,Math.round(x.getBoundingClientRect().right)]);
+    });
+    assert.deepEqual(overflow,[],route+' déborde à '+width);
+   }
+  }
+  console.log('PASS: navigation V0.8.1, fiches, choix, Cooklang, approvisionnement et six largeurs');
   assert.deepEqual(errors,[]);
  }finally{if(browser)await browser.close();proc.stdin.end();const [code]=await exited;assert.equal(code,0)}
 }

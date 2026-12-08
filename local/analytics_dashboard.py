@@ -158,7 +158,12 @@ def handler(path, port=PORT, token=TOKEN, https_host=None):
             self.send_header("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             self.send_header("Referrer-Policy","no-referrer")
             if cookie is not None:self.send_header("Set-Cookie",cookie)
-            self.end_headers();self.wfile.write(raw)
+            try:
+                self.end_headers()
+                self.wfile.write(raw)
+            except (BrokenPipeError,ConnectionResetError):
+                # A navigation can cancel an in-flight dashboard response.
+                return
         def result(self,value,status=200):self.respond(status,json.dumps(value,ensure_ascii=False))
         def session(self):
             try:

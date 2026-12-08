@@ -203,6 +203,24 @@ def recipe_card(path, kind, rid):
                 version = cooklang.get_version(c,rid,approved[0])
                 parsed=json.loads(version["indexed"])["parsed"]
                 detail["equipment"] = [item["name"] for item in parsed.get("cookware",[])]
+                detail["description"] = parsed.get("metadata",{}).get("map",{}).get("description")
+                sections = {"ingredient":"ingredients","cookware":"cookware","timer":"timers"}
+                instructions=[]
+                for section in parsed.get("sections",[]):
+                    for step in section.get("content",[]):
+                        if step.get("type")!="step":
+                            continue
+                        fragments=[]
+                        for item in step["value"]["items"]:
+                            if item["type"]=="text":
+                                fragments.append(item["value"])
+                            elif item["type"] in sections:
+                                values=parsed.get(sections[item["type"]],[])
+                                index=item.get("index",0)
+                                if 0<=index<len(values):
+                                    fragments.append(values[index].get("name") or ("minuterie" if item["type"]=="timer" else ""))
+                        instructions.append("".join(fragments))
+                detail["instructions"]=instructions
     timing=detail.get("timing_source",{})
     def minutes(field):
         value=timing.get(field)
@@ -222,6 +240,7 @@ def recipe_card(path, kind, rid):
             "kcal_per_portion":traits.get("kcal_per_portion"),
             "equipment":traits.get("equipment") or detail.get("equipment") or [],
             "ingredients":detail.get("ingredients") or [],"nutrition":detail.get("nutrition"),
+            "instructions":detail.get("instructions") or [],"description":detail.get("description"),
             "associations":[dict(x) for x in other],"assignments":count,"last_planned":last,
             "can_refresh": kind in ("official","created") and (not stored or stored["next_attempt"] <= mem.utc()),
             "source":detail.get("source") or ("cooklang" if external else None),

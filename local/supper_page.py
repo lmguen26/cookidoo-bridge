@@ -4,19 +4,20 @@ PANEL = """
 <section class="ui-hero" aria-labelledby="week-title">
 <div><h1 id="week-title">Ma semaine</h1><p id="week-range"></p>
 <div class="ui-week-summary" id="week-summary" aria-live="polite"></div></div>
-<div class="ui-actions"><button type="button" id="supper-prev" class="secondary">Semaine précédente</button>
-<button type="button" id="supper-next">Semaine suivante</button></div>
+<div class="ui-actions"><button type="button" id="supper-prev" class="secondary" aria-label="Semaine précédente">Précédente</button>
+<button type="button" id="supper-next" aria-label="Semaine suivante">Suivante</button></div>
 </section>
 <div class="ui-workbench">
 <nav id="supper-days" class="ui-day-nav" aria-label="Jours de la semaine"></nav>
 <div>
 <section class="ui-panel">
 <form id="plan" aria-label="Préférences de souper">
-<label>Dimanche <input id="plan-start" type="date" required></label>
 <label>Stratégie <select id="supper-mode"><option value="continuity">Continuité</option>
 <option value="balance">Équilibre</option><option value="discovery">Découverte</option></select></label>
-<button type="submit" class="secondary">Afficher</button>
-<button id="supper-more" type="button" class="secondary">Régénérer les propositions</button>
+<button id="supper-more" type="button" class="secondary" aria-label="Régénérer les propositions">Régénérer</button>
+<details class="ui-jump"><summary aria-label="Aller à une date">Date</summary><div class="line">
+<label>Dimanche <input id="plan-start" type="date" required></label><button type="submit" class="secondary">Afficher</button>
+</div></details>
 </form>
 <p id="plan-status" class="ui-status" role="status"></p>
 </section>
@@ -69,7 +70,10 @@ SCRIPT = r"""
  }
  function render(){
   const {days,strategies,confirmed}=ui.data;
-  $('week-range').textContent=stamp(days[0].day,{weekday:'long',day:'numeric',month:'long'})+' au '+stamp(days[6].day,{weekday:'long',day:'numeric',month:'long'});
+  const begin=days[0].day,end=days[6].day;
+  $('week-range').textContent=begin.slice(0,7)===end.slice(0,7)?
+   Number(begin.slice(-2))+'–'+stamp(end,{day:'numeric',month:'long',year:'numeric'}):
+   stamp(begin,{day:'numeric',month:'short'})+' – '+stamp(end,{day:'numeric',month:'long',year:'numeric'});
   const picked=days.filter(x=>x.components.length).length;
   const locked=days.filter(x=>x.locked).length;
   $('week-summary').replaceChildren(el('span',picked+' / 7 soupers choisis'),el('span',locked+' verrouillé(s)'),
@@ -81,7 +85,7 @@ SCRIPT = r"""
     ui.day=row.day;rememberDay();render();
     nav.querySelector('[aria-pressed=true]').focus({preventScroll:true});
    });
-   control.dataset.day=row.day;
+   control.dataset.day=row.day;control.dataset.state=row.locked?'locked':row.components.length?'chosen':'open';
    control.append(el('span',name),el('span',String(Number(row.day.slice(-2)))));
    control.setAttribute('aria-pressed',String(row.day===ui.day));
    control.setAttribute('aria-label',stamp(row.day,{weekday:'long',day:'numeric',month:'long'})+' · '+detail);
@@ -118,7 +122,7 @@ SCRIPT = r"""
      for(const warning of option.warnings)notes.append(el('p',warningLabels[warning]||warning));
      proposal.append(notes);
     }
-    if(editable(row))proposal.append(button('Choisir '+label,guarded(()=>save(row,option.components,false)),false));
+    if(editable(row))proposal.append(button('Choisir '+label,guarded(()=>save(row,option.components,false,true)),false));
     options.append(proposal);
    });
    if(!options.children.length)options.append(el('p','Aucune autre proposition pour cette journée.','ui-empty'));
@@ -140,9 +144,15 @@ SCRIPT = r"""
   rememberDay();render();
   status.textContent=data.confirmed?'Semaine confirmée.':'';
  }
- async function save(row,components,locked){
+ async function save(row,components,locked,advance=false){
   await request('/calendar-edit',{day:row.day,etag:row.etag,components,locked});
-  ui.alternatives.delete(row.day);await loadWeek();
+  ui.alternatives.delete(row.day);
+  if(advance){
+   const days=ui.data.days,index=days.findIndex(item=>item.day===row.day);
+   const next=[...days.slice(index+1),...days.slice(0,index)].find(item=>editable(item)&&!item.components.length&&!item.locked);
+   if(next)ui.day=next.day;
+  }
+  await loadWeek();
  }
  function move(row){
   const dialog=$('supper-mover'),date=$('supper-destination'),result=$('supper-move-status');

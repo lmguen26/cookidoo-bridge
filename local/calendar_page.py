@@ -62,4 +62,3 @@ for(const [id,n] of [['prev',-7],['next',7]])$(id).onclick=()=>{$('start').value
 
 def render(token):
     return bridge_ui.page("Calendrier Cookidoo","more",token,PAGE,SCRIPT)
-

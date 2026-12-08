@@ -207,8 +207,8 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
     page_token = "" if https_host else token
     views = {"/inventory":"inventory","/shopping":"shopping","/cooklang":"cooklang"}
     get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document","/supper-week","/supper-recipe","/account-list"}
-    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich","/account-revoke"}
-    admin_routes = {"/ingredients","/cook-import","/cook-approval","/account-revoke"}
+    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich","/account-revoke","/account-set"}
+    admin_routes = {"/ingredients","/cook-import","/cook-approval","/account-revoke","/account-set"}
     actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare","discover"}
     class Handler(base):
         def authorized(self):
@@ -225,7 +225,12 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             self.send_header("Cache-Control","no-store")
             self.send_header("X-Content-Type-Options","nosniff")
             self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' https://tmecosys.com https://*.tmecosys.com https://cookidoo.ca https://*.cookidoo.ca https://cookidoo.com https://*.cookidoo.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-            self.send_header("Referrer-Policy","no-referrer");self.end_headers();self.wfile.write(raw)
+            self.send_header("Referrer-Policy","no-referrer")
+            try:
+                self.end_headers()
+                self.wfile.write(raw)
+            except (BrokenPipeError,ConnectionResetError):
+                return
         def do_GET(self):
             route=urllib.parse.urlsplit(self.path)
             if route.path in bridge_ui.ASSETS:
@@ -239,7 +244,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             if not self.allowed():
                 self.result({"error":"forbidden"},403);return
             if https_host and not self.role() and (route.path in views or route.path in ("/", "/explorer", "/calendar", "/plus", "/plus/analytique")):
-                self.html_page(analytics.LOGIN)
+                self.html_page(more_workspace.login(page_token))
                 return
             if route.path in views:
                 self.html_page(workspace_pages.render(views[route.path],page_token,not https_host or self.role()=="admin"))
@@ -302,6 +307,11 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 if self.path in post_routes:
                     if self.path in admin_routes and self.role()!="admin":
                         self.result({"error":"forbidden"},403);return
+                    if self.path=="/account-set":
+                        if args["password"]!=args["confirmation"]:
+                            raise ValueError("Les mots de passe ne correspondent pas.")
+                        access.set_account(path,args["username"],args["password"],args["role"],allow_reset=args.get("reset") is True)
+                        self.result({"ok":True});return
                     if self.path=="/account-revoke":
                         access.revoke_user(path,args["username"]);self.result({"ok":True});return
                     if self.path=="/supper-confirm":

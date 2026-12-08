@@ -174,7 +174,7 @@ async function load(){
   const group=versions.filter(v=>v.id===row.id);
   const current=group.find(v=>v.approved_version===v.version)||row;
   const container=el('div');
-  container.append(BridgeUI.card({kind:'unknown',id:current.id,title:current.filename.replace(/\.cook$/i,'')},{
+  container.append(BridgeUI.card({kind:'unknown',id:current.id,title:current.filename.replace(/[.]cook$/i,'')},{
    lookup:current.approved_version===current.version,role:current.approved_version===current.version?'Approuvée':'À vérifier',
    view:()=>void guard(()=>view(current))(),
    action:current.approved_version===current.version?{label:'Ajouter au souper',run:BridgeUI.plan}:null

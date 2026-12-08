@@ -102,6 +102,9 @@ class DashboardTests(unittest.TestCase):
                         self.assertEqual(status,200)
                         admin={"Cookie":second["Set-Cookie"].split(";",1)[0],"Origin":origin}
                         self.assertEqual(request("POST","/ingredients",{"name":"Pomme"},auth)[0],403)
+                        self.assertEqual(request("GET","/account-list",headers=auth)[0],403)
+                        self.assertEqual(request("POST","/account-revoke",{"username":"admin"},auth)[0],403)
+                        self.assertEqual(request("GET","/account-list",headers=admin)[0],200)
                         self.assertEqual(request("POST","/ingredients",{"name":"Pomme"},admin)[0],200)
                         self.assertEqual(request("POST","/sync-confirm",{"id":"x"},admin)[0],403)
                         day=dt.date.today().isoformat()
