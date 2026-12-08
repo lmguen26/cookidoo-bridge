@@ -2,6 +2,8 @@
 from html import escape
 from pathlib import Path
 
+VERSION = '0.8.2.1'
+
 ASSETS = {
     "/ui/bridge.css": ("text/css; charset=utf-8", "bridge.css"),
     "/ui/bridge.js": ("text/javascript; charset=utf-8", "bridge.js"),
@@ -36,7 +38,7 @@ def nav(active):
     return (
         '<a class="ui-skip" href="#bridge-main">Aller au contenu</a><header class="ui-header">'
         '<div class="ui-header-inner"><a href="/" class="ui-brand"><span class="ui-brand-mark" aria-hidden="true">CB</span>'
-        'Cookidoo Bridge</a><nav class="ui-nav" aria-label="Navigation principale">'
+        f'Cookidoo Bridge <small id="bridge-version">V{VERSION}</small></a><nav class="ui-nav" aria-label="Navigation principale">'
         + "".join(links) + '</nav></div></header>'
     )
 
@@ -44,7 +46,7 @@ def nav(active):
 def page(title, active, token, content, script=""):
     return f"""<!doctype html><html lang="fr-CA"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="bridge-token" content="{escape(token,quote=True)}"><title>{escape(title)} | Cookidoo Bridge</title>
-<link rel="stylesheet" href="/ui/bridge.css"><script src="/ui/bridge.js"></script></head>
+<meta name="bridge-token" content="{escape(token,quote=True)}"><title>{escape(title)} | Cookidoo Bridge V{VERSION}</title>
+<link rel="stylesheet" href="/ui/bridge.css?v={VERSION}"><script src="/ui/bridge.js?v={VERSION}"></script></head>
 <body class="bridge-app">{nav(active)}<main id="bridge-main" class="ui-main">{content}</main>{DRAWER}
 <script>{script}</script></body></html>"""
