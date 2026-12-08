@@ -27,6 +27,7 @@ import family_catalog as catalog
 import family_release
 import family_supper as supper
 import supper_page
+import bridge_ui
 
 HOST="127.0.0.1"
 PORT=8766
@@ -172,21 +173,6 @@ async function importSelected(start,end){
  finally{busy=false;calendarPanel.scrollIntoView({block:'nearest'});void drainPhotos()}
 }
 """
-HOME_CALENDAR = """<section><h2>Cette semaine</h2><div id="home-week" class="line" aria-live="polite"></div>
-<p><a href="/calendar">Ouvrir la planification</a></p></section>"""
-HOME_JS = """
-(async()=>{
- const target=$('home-week'),date=new Date();
- date.setDate(date.getDate()-date.getDay());
- const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
- const start=iso(date);date.setDate(date.getDate()+6);
- try{
-  const data=await api('/calendar-local?'+new URLSearchParams({start,end:iso(date)}));
-  for(const item of data.days){const box=el('div',undefined,'kpi');
-   box.append(el('small',item.day),el('div',item.components.map(x=>x.title).join(' · ')||'—'));target.append(box)}
- }catch(error){target.textContent=error.message}
-})();
-"""
 PLAN_RECIPE_JS = """
 function planRecipe(r){
  if(busy||batchRunning)return;
@@ -245,10 +231,16 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             self.send_header("Content-Length",str(len(raw)))
             self.send_header("Cache-Control","no-store")
             self.send_header("X-Content-Type-Options","nosniff")
-            self.send_header("Content-Security-Policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' https://tmecosys.com https://*.tmecosys.com https://cookidoo.ca https://*.cookidoo.ca https://cookidoo.com https://*.cookidoo.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+            self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' https://tmecosys.com https://*.tmecosys.com https://cookidoo.ca https://*.cookidoo.ca https://cookidoo.com https://*.cookidoo.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             self.send_header("Referrer-Policy","no-referrer");self.end_headers();self.wfile.write(raw)
         def do_GET(self):
             route=urllib.parse.urlsplit(self.path)
+            if route.path in bridge_ui.ASSETS:
+                if not self.allowed():
+                    self.result({"error":"forbidden"},403);return
+                kind, text = bridge_ui.asset(route.path)
+                self.respond(200,text,kind)
+                return
             if route.path not in views and route.path not in get_routes and route.path not in ("/","/explorer","/connection","/selected-refs","/calendar","/calendar-local","/calendar-candidates","/sync-journal"):
                 return super().do_GET()
             if not self.allowed():
@@ -260,16 +252,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 self.html_page(workspace_pages.render(views[route.path],NAV,page_token,not https_host or self.role()=="admin"))
                 return
             if route.path=="/":
-                page=analytics.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(page_token)).replace("RIGHTS_PLACEHOLDER",json.dumps({"admin":not https_host or self.role()=="admin","mobile":bool(https_host)}))
-                page=page.replace("V0.6.6 ·","V0.8.0 ·",1).replace("</header>","</header>"+NAV,1)
-                begin = page.index('<section><h2>Scénarios</h2>')
-                end = page.index('<section id="settings"',begin)
-                page = page[:begin]+HOME_CALENDAR+supper_page.PANEL+page[end:]
-                begin = page.index("async function plan(){")
-                end = page.index("$('logout').hidden",begin)
-                page = page[:begin]+page[end:]
-                page=page.replace("</script>",HOME_JS+"\n"+supper_page.SCRIPT+"</script>",1)
-                self.html_page(page);return
+                self.html_page(bridge_ui.page("Ma semaine","week",page_token,supper_page.PANEL,supper_page.SCRIPT));return
             if route.path=="/explorer":
                 self.html_page(page_explorer(page_token,not https_host or self.role()=="admin"));return
             if route.path=="/calendar":
