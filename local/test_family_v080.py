@@ -95,6 +95,18 @@ class FamilyV080Tests(unittest.TestCase):
         self.assertEqual(remote.calls,1)
         self.assertEqual(cal.read(self.path,TODAY,TODAY)["days"][0]["observed"]["recipes"],[OFFICIAL])
 
+    def test_failed_read_is_journaled_without_a_write(self):
+        self.edit(TODAY,OFFICIAL)
+        class Offline(Remote):
+            def run(self,action,args):
+                raise TimeoutError("synthetic")
+        remote=Offline()
+        result=sync.preview(self.path,remote,TODAY,"first")
+        self.assertEqual(result["status"],"failed")
+        self.assertEqual(sync.journal(self.path,TODAY,TODAY)[0]["status"],"failed")
+        self.assertEqual(sync.confirm(self.path,remote,result["id"],"first")["status"],"failed")
+        self.assertEqual(remote.calls,0)
+
     def test_sync_composite_and_stale_preview_do_not_write(self):
         remote=Remote()
         self.edit(TODAY,OFFICIAL,OTHER)

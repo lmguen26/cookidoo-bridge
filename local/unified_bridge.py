@@ -70,9 +70,12 @@ class LocalConnection:
     def confirm_addition(self, day, recipe):
         with self.guard:
             if not self.connected:
-                raise RuntimeError("Connexion Cookidoo requise")
+                return {"status":"failed"}
             args = {"date": day, "kind": recipe["kind"], "id": recipe["id"]}
-            preview = self.bridge.run(self.bridge.query("calendar_preview", args))
+            try:
+                preview = self.bridge.run(self.bridge.query("calendar_preview", args))
+            except Exception:
+                return {"status":"failed"}
             if preview["status"] != "ready":
                 return preview
             return self.bridge.run(self.bridge.query("calendar_confirm", {"confirmation":preview["confirmation"]}))

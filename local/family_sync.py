@@ -33,16 +33,23 @@ def key(recipe):
 def preview(path, connection, day, owner):
     day = calendar.editable(day)
     state = calendar.read(path, day, day)["days"][0]
-    remote = read_remote(connection, day)
-    mem.import_calendar(path, {"days": [remote]}, [day])
+    read_failed = False
+    try:
+        remote = read_remote(connection, day)
+        mem.import_calendar(path, {"days": [remote]}, [day])
+    except Exception:
+        remote = {"entries":[]}
+        read_failed = True
     observed = {key(ref) for ref in remote["entries"]}
     items = [{"recipe": ref, "status": ("local_only" if not eligible(ref) else
-              "already_present" if key(ref) in observed else "pending")}
+              "failed" if read_failed else "already_present" if key(ref) in observed else "pending")}
              for ref in state["components"]]
     pending = [item["recipe"] for item in items if item["status"] == "pending"]
     status = "pending" if len(pending) == 1 and not observed else "conflict" if pending else "already_present"
     if not items or all(item["status"] == "local_only" for item in items):
         status = "local_only"
+    if read_failed and any(eligible(ref) for ref in state["components"]):
+        status = "failed"
     identifier = secrets.token_urlsafe(24)
     with mem.write(path) as c:
         migrate(c, 8, SCHEMA)
@@ -103,6 +110,8 @@ def confirm(path, connection, identifier, owner):
             return {"id": identifier, "status": "uncertain"}
         if key(recipe) in {key(ref) for ref in observed["entries"]}:
             return finish(path, identifier, status, {"date": day})
+    elif status == "failed":
+        return finish(path, identifier, "failed", {"date":day,"before_write":True})
     elif status in {"occupied", "changed", "blocked"}:
         return finish(path, identifier, "conflict", {"date": day})
     return {"id": identifier, "status": "uncertain"}
