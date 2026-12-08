@@ -25,6 +25,15 @@ PANEL = """
 </form>
 <div class="ui-actions ui-week-tools">
 <button id="supper-discover" type="button" class="secondary" hidden>Intégrer les suggestions Cookidoo</button>
+<div id="cookidough-panel" class="ui-panel">
+<strong>Cookidough · découverte du catalogue</strong>
+<p id="cookidough-status" role="status">Connectez Cookidoo pour utiliser Cookidough.</p>
+<label>Recherche ou ingrédients (séparés par virgules) <input id="cookidough-query" maxlength="120"></label>
+<button id="cookidough-recommend" type="button" disabled>Recommandations Cookidough</button>
+<button id="cookidough-search" type="button" disabled>Rechercher de nouvelles recettes</button>
+<button id="cookidough-ingredients" type="button" disabled>Selon mes ingrédients</button>
+<button id="cookidough-history" type="button" disabled>Historique cuisiné</button>
+<div id="cookidough-results"></div></div>
 <button id="supper-read-remote" type="button" class="secondary" hidden>Actualiser Cookidoo</button>
 <a class="ui-button secondary" href="/explorer">Explorer les recettes</a>
 <div class="ui-view-switch" role="group" aria-label="Présentation de la semaine">
@@ -275,6 +284,19 @@ SCRIPT = r"""
   ui.view=view;ui.explicitView=true;if(ui.data)render();
  };
  wide.addEventListener('change',event=>{if(!ui.explicitView){ui.view=event.matches?'week':'day';if(ui.data)render()}});
+ async function cookidoughDiscover(source){
+  const query=$('cookidough-query').value.trim(),result=await request('/api/cookidough_discover',{source,query,ingredients:query.split(',').map(x=>x.trim()).filter(Boolean)});
+  const box=$('cookidough-results');box.replaceChildren();
+  for(const item of result.recipes)box.append(el('p',item.title+' · Cookidough'));
+  $('cookidough-status').textContent=result.recipes.length+' recette(s) reçue(s) de Cookidough et indexée(s) dans le catalogue.';
+  ui.rotation=(ui.rotation+1)%101;await loadWeek(true);
+ }
+ for(const [id,source] of [['cookidough-recommend','recommendations'],['cookidough-search','search'],['cookidough-ingredients','ingredients']])$(id).onclick=guarded(()=>cookidoughDiscover(source),$('cookidough-status'));
+ $('cookidough-history').onclick=guarded(async()=>{
+  const result=await request('/api/cookidough_history',{}),box=$('cookidough-results');box.replaceChildren();
+  for(const item of result.entries)box.append(el('p',(item.cooked_at||'Date inconnue')+' · '+item.recipe.title));
+  $('cookidough-status').textContent=result.entries.length+' entrée(s) d’historique Cookidough (distinctes du calendrier).';
+ },$('cookidough-status'));
  $('supper-discover').onclick=guarded(async()=>{
   const result=await request('/api/discover',{source:'recommendations'});
   if(!result.recipes?.length){status.textContent='Aucune suggestion Cookidoo disponible.';return}
@@ -303,6 +325,10 @@ SCRIPT = r"""
  if(['continuity','balance','discovery'].includes(params.get('strategie')))mode.value=params.get('strategie');
  void connection().then(connected=>{
   ui.connected=connected;
+  if(connected)void request('/connection').then(d=>{
+   for(const id of ['cookidough-recommend','cookidough-search','cookidough-ingredients','cookidough-history'])$(id).disabled=!d.cookidough;
+   $('cookidough-status').textContent=d.cookidough?'Cookidough disponible · lecture seule':'Cookidough absent : relancer l’installation V0.8.2.';
+  }).catch(e=>$('cookidough-status').textContent=e.message);
   $('supper-connection-state').textContent=connected?'Cookidoo connecté':canConnect?'Cookidoo non connecté — scénarios locaux disponibles':'Cookidoo non connecté — demander au gestionnaire';
   $('supper-connection-panel').hidden=connected||!canConnect;
   $('supper-discover').hidden=!connected;$('supper-read-remote').hidden=!connected;
