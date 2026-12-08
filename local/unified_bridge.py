@@ -8,6 +8,7 @@ import datetime as dt
 import getpass
 import json
 import secrets
+import ssl
 import threading
 import urllib.parse
 import webbrowser
@@ -71,7 +72,11 @@ class LocalConnection:
 NAV="""<nav aria-label="Navigation principale" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0">
 <a href="/">Accueil · Scénarios et analytique</a>
 <a href="/explorer">Explorer · Collections · Calendrier</a>
-<a href="/calendar">Calendrier familial SQLite</a>
+<a href="/explorer#collections">Mes recettes</a>
+<a href="/calendar">Planification</a>
+<a href="/#plan">Scénarios</a>
+<a href="/#refresh">Analytique</a>
+<a href="/#settings">Paramètres</a>
 </nav>"""
 CONNECT="""<section style="margin:12px 0;padding:12px;border:1px solid #bacbc1;border-radius:8px">
 <h2>Connexion Cookidoo</h2><p id="connection-state" role="status"></p>
@@ -154,14 +159,13 @@ def page_explorer(token):
         "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan,compareWeek,compareAll,syncWeek,syncAll);",1)
     return page.replace("journalRender();\nvoid showWeek(isoLocal(new Date()));","journalRender();\n"+IMPORT_JS+CONNECT_JS+"void showWeek(isoLocal(new Date()));",1)
 
-def handler(path,connection,port,token):
-    base=analytics.handler(path,port,token=token)
-    origin=f"http://{HOST}:{port}"
+def handler(path,connection,port,token,https_host=None):
+    base=analytics.handler(path,port,token=token,https_host=https_host)
+    page_token = "" if https_host else token
     actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare"}
     class Handler(base):
         def authorized(self):
-            supplied=self.headers.get("X-Local-Token","")
-            return self.allowed() and supplied.isascii() and secrets.compare_digest(supplied,token)
+            return self.allowed() and bool(self.role())
         def html_page(self,page):
             # Only these existing allowlisted Cookidoo image origins are enabled.
             raw=page.encode("utf-8")
@@ -178,16 +182,19 @@ def handler(path,connection,port,token):
                 return super().do_GET()
             if not self.allowed():
                 self.result({"error":"forbidden"},403);return
+            if https_host and not self.role() and route.path in ("/", "/explorer", "/calendar"):
+                self.html_page(analytics.LOGIN)
+                return
             if route.path=="/":
-                page=analytics.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token)).replace("RIGHTS_PLACEHOLDER",json.dumps({"admin":True,"mobile":False}))
+                page=analytics.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(page_token)).replace("RIGHTS_PLACEHOLDER",json.dumps({"admin":not https_host or self.role()=="admin","mobile":bool(https_host)}))
                 page=page.replace("V0.6.6 ·","V0.6.6.2 ·",1).replace("</header>","</header>"+NAV,1)
                 self.html_page(page);return
             if route.path=="/explorer":
-                self.html_page(page_explorer(token));return
+                self.html_page(page_explorer(page_token));return
             if route.path=="/calendar":
-                self.html_page(calendar_page.PAGE.replace("NAV_PLACEHOLDER",NAV).replace("TOKEN_PLACEHOLDER",json.dumps(token)));return
+                self.html_page(calendar_page.PAGE.replace("NAV_PLACEHOLDER",NAV).replace("TOKEN_PLACEHOLDER",json.dumps(page_token)));return
             if not self.authorized():
-                self.result({"error":"forbidden"},403);return
+                self.result({"error":"forbidden"},401 if https_host else 403);return
             if route.path=="/connection":
                 self.result({"connected":connection.connected});return
             try:
@@ -209,12 +216,16 @@ def handler(path,connection,port,token):
                 if self.path=="/calendar-edit":
                     self.result(calendar.edit(path,args["day"],args["etag"],args.get("main"),args.get("side"),args["locked"],args.get("source","manual"),args.get("components")));return
                 if self.path=="/connect":
+                    if self.role()!="admin":
+                        self.result({"error":"forbidden"},403);return
                     email,password=args.get("email"),args.get("password")
                     if not isinstance(email,str) or not 1<=len(email)<=320 or not isinstance(password,str) or not 1<=len(password)<=1024:raise ValueError()
                     connection.connect(email,password)
                     self.result({"connected":True});return
                 action=self.path.removeprefix("/api/")
                 if action not in actions:raise ValueError()
+                if action in {"calendar_preview","calendar_confirm"}:
+                    self.result({"error":"Utiliser la synchronisation du calendrier SQLite."},403);return
                 if not connection.connected:
                     self.result({"error":"Connecter Cookidoo pour utiliser cette fonction."},409);return
                 self.result(connection.run(action,args))
@@ -229,16 +240,30 @@ def main():
     p.add_argument("--db",type=Path,default=mem.default_path())
     p.add_argument("--no-browser",action="store_true")
     p.add_argument("--login",action="store_true",help="Connexion préalable facultative dans le terminal")
+    p.add_argument("--listen",default=HOST)
+    p.add_argument("--port",type=int,default=PORT)
+    p.add_argument("--https-host")
+    p.add_argument("--cert",type=Path)
+    p.add_argument("--key",type=Path)
     a=p.parse_args()
+    tls=None
+    if a.listen!=HOST or a.https_host or a.cert or a.key:
+        if not a.https_host or not a.cert or not a.key:
+            p.error("Accès hors boucle locale : hôte, certificat et clé TLS requis.")
+        tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version=ssl.TLSVersion.TLSv1_2
+        tls.load_cert_chain(a.cert,a.key)
     mem.verify(a.db)
     connection=LocalConnection()
     token=secrets.token_urlsafe(32)
     try:
         if a.login:
             connection.connect(input("Courriel Cookidoo : ").strip(),getpass.getpass("Mot de passe Cookidoo : "))
-        with ThreadingHTTPServer((HOST,PORT),handler(a.db,connection,PORT,token)) as server:
-            print(f"Cookidoo Bridge V0.6.6.2 : http://{HOST}:{PORT}/",flush=True)
-            if not a.no_browser:webbrowser.open(f"http://{HOST}:{PORT}/")
+        factory=lambda port:handler(a.db,connection,port,token,a.https_host)
+        with analytics.dashboard_server(a.db,a.listen,a.port,a.https_host,tls,factory) as server:
+            url=f"{'https' if tls else 'http'}://{a.https_host or HOST}:{server.server_port}/"
+            print(f"Cookidoo Bridge : {url}",flush=True)
+            if not a.no_browser:webbrowser.open(url)
             server.serve_forever()
     except KeyboardInterrupt:pass
     finally:connection.close()

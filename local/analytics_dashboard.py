@@ -264,7 +264,7 @@ def handler(path, port=PORT, token=TOKEN, https_host=None):
                 self.result({"error":"invalid_request_or_database"},400)
     return Handler
 
-def dashboard_server(path, listen, port, https_host=None, tls=None):
+def dashboard_server(path, listen, port, https_host=None, tls=None, handler_factory=None):
     if (https_host is None) != (tls is None) or (listen != HOST and tls is None):
         raise ValueError("HTTPS requis hors boucle locale")
     class DashboardServer(ThreadingHTTPServer):
@@ -275,8 +275,9 @@ def dashboard_server(path, listen, port, https_host=None, tls=None):
                 socket = tls.wrap_socket(socket, server_side=True, do_handshake_on_connect=False)
             return socket, address
 
-    server = DashboardServer((listen, port), handler(path, port, https_host=https_host))
-    server.RequestHandlerClass = handler(path, server.server_port, https_host=https_host)
+    factory = handler_factory or (lambda p: handler(path, p, https_host=https_host))
+    server = DashboardServer((listen, port), factory(port))
+    server.RequestHandlerClass = factory(server.server_port)
     return server
 
 
