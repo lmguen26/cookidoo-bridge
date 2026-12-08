@@ -323,7 +323,10 @@ def select_scenario(path, start, days, mode, expected_revision):
         for meal in meals:
             current=read_day(c,meal["date"])
             # A saved locked meal retains its entire composition across scenario changes.
-            if current["locked"] and current["main"] and not current["lock_conflict"]:continue
+            if current["components"] or current["source"] in ("manual","legacy_import"):
+                continue
+            if not meal["main"] and not meal["side"]:
+                continue
             main, side = meal["main"] or {}, meal["side"] or {}
             c.execute("""INSERT INTO bridge_selected_meal VALUES(?,?,?,?,?,?)
                 ON CONFLICT(day) DO UPDATE SET mode=excluded.mode, main_kind=excluded.main_kind,

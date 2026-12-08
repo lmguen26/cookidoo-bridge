@@ -207,7 +207,7 @@ def handler(path,connection,port,token):
                 args=json.loads(self.rfile.read(n))
                 if not isinstance(args,dict):raise ValueError()
                 if self.path=="/calendar-edit":
-                    self.result(calendar.edit(path,args["day"],args["etag"],args.get("main"),args.get("side"),args["locked"],args.get("source","manual")));return
+                    self.result(calendar.edit(path,args["day"],args["etag"],args.get("main"),args.get("side"),args["locked"],args.get("source","manual"),args.get("components")));return
                 if self.path=="/connect":
                     email,password=args.get("email"),args.get("password")
                     if not isinstance(email,str) or not 1<=len(email)<=320 or not isinstance(password,str) or not 1<=len(password)<=1024:raise ValueError()
