@@ -4,7 +4,7 @@ param(
     [switch]$NoLaunch
 )
 $ErrorActionPreference = 'Stop'
-$branch = 'feat/bridge-v082-cookidough'
+$branch = 'fix/bridge-v0821-release-diagnostics'
 $repo = 'https://github.com/lmguen26/cookidoo-bridge.git'
 if (-not (Test-Path -LiteralPath $InstallDir)) {
     git clone --branch $branch --single-branch $repo $InstallDir
@@ -16,7 +16,7 @@ if (-not (Test-Path -LiteralPath $InstallDir)) {
     if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Le dossier de travail contient des modifications locales.' }
     $current = git -C $InstallDir branch --show-current
     if ($LASTEXITCODE -ne 0) { throw 'Impossible de lire la branche active.' }
-    if ($current -in @('feat/bridge-v080', 'feat/bridge-v081-ux-redesign', 'fix/bridge-v0811-weekly-recovery', 'fix/bridge-v0812-scenario-regeneration')) {
+    if ($current -in @('feat/bridge-v080', 'feat/bridge-v081-ux-redesign', 'fix/bridge-v0811-weekly-recovery', 'fix/bridge-v0812-scenario-regeneration', 'feat/bridge-v082-cookidough')) {
         git -C $InstallDir fetch origin "${branch}:refs/remotes/origin/$branch"
         if ($LASTEXITCODE -ne 0) { throw 'Echec du telechargement de la nouvelle branche.' }
         git -C $InstallDir merge-base --is-ancestor HEAD "origin/$branch"
@@ -54,4 +54,17 @@ if ($LASTEXITCODE -ne 0) { throw 'Echec des dependances Cookidough.' }
 if ($LASTEXITCODE -ne 0) { throw 'Dependances incompatibles.' }
 & $python (Join-Path $InstallDir 'local\unified_bridge.py') --db $Database --prepare-only
 if ($LASTEXITCODE -ne 0) { throw 'Sauvegarde ou migration SQLite en echec.' }
+git -C $InstallDir fetch origin "${branch}:refs/remotes/origin/$branch"
+if ($LASTEXITCODE -ne 0) { throw 'Echec de la verification Git.' }
+$installed = git -C $InstallDir rev-parse HEAD
+$expected = git -C $InstallDir rev-parse "origin/$branch"
+if ($LASTEXITCODE -ne 0 -or $installed -ne $expected) { throw 'Le commit installe ne correspond pas a la version distante.' }
+$buildJson = & $python (Join-Path $InstallDir 'local\bridge_build.py')
+if ($LASTEXITCODE -ne 0) { throw 'Identite de version indisponible.' }
+$build = $buildJson | ConvertFrom-Json
+if ($build.version -ne '0.8.2.3' -or $build.commit -ne $installed -or $build.dirty -ne $false) { throw 'Version installee incorrecte.' }
+Write-Host ("Cookidoo Bridge V{0} | commit {1}" -f $build.version, $build.commit) -ForegroundColor Green
+Write-Host "Code : $InstallDir"
+Write-Host "SQLite : $Database"
+git -C $InstallDir rev-parse --short HEAD
 if (-not $NoLaunch) { & (Join-Path $InstallDir 'tools\Start-CookidooBridge.ps1') -Database $Database }

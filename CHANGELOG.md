@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.2.3 — 2026-12-08
+
+- Correctif du formulaire de connexion local masqué à tort avant envoi du jeton.
+- Une erreur de préparation Cookidough ne bloque plus la connexion Cookidoo stable.
+- Test Playwright du parcours déconnecté puis connexion avec identifiants fictifs.
+- Qualification sur compte réel non effectuée.
+
+## 0.8.2.2 — 2026-12-08 — qualification du versionnement
+
+- Une seule identité de version Python (`local/bridge_build.py`), incluant le commit Git et l'état du code.
+- Version et commit affichés dans l'en-tête de l'interface unifiée et dans le terminal; historique visible dans les pages.
+- Route locale `/version` : identité du processus démarré, sans donnée personnelle.
+- Installateur vérifie la version et le commit distant; lanceur refuse un checkout modifié et un port déjà occupé.
+- Les tests Playwright vérifient l'identité de version dans les pages desktop et mobile.
+- Aucun changement du moteur de scénarios ni du connecteur dans cette révision. Qualification sur compte réel toujours nécessaire.
+- Version candidate, non fusionnée dans main.
+
 ## 2026-08-23 — Tampermonkey architecture
 
 - Added stable userscript channel at `userscripts/cookidoo-importer.user.js`.

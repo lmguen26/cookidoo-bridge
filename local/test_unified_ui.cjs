@@ -25,8 +25,11 @@ with tempfile.TemporaryDirectory() as tmp:
  r=p.generate(db,start,7)
  p.select_scenario(db,start,7,"continuity",r["revisions"]["continuity"])
  class Fake:
-  connected=True
+  connected=False
   cookidough=True
+  def connect(self,email,password):
+   assert email=="fixture@example.invalid" and password=="fixture-only"
+   self.connected=True
   def run(self,action,args):
    if action=="week":
     import local_cookidoo as l
@@ -65,6 +68,17 @@ with tempfile.TemporaryDirectory() as tmp:
   const nav=page.getByRole('navigation',{name:'Navigation principale'});
   await page.goto(base+'/');
   await page.getByRole('heading',{name:'Ma semaine',exact:true}).waitFor();
+  await page.locator('#supper-connection-panel').waitFor({state:'visible'});
+  await page.locator('#supper-connection-panel summary').click();
+  await page.locator('#supper-connect input[name=email]').fill('fixture@example.invalid');
+  await page.locator('#supper-connect input[name=password]').fill('fixture-only');
+  await page.locator('#supper-connect button').click();
+  await page.getByText('Cookidoo connecté',{exact:true}).waitFor();
+  const build=await (await page.request.get(base+'/version')).json();
+  assert.equal(build.version,'0.8.2.3');
+  assert.match(build.commit,/^[a-f0-9]{40}$/);
+  assert.equal(await page.locator('#bridge-version').textContent(),'V'+build.version+' · '+build.commit.slice(0,10));
+  assert.ok((await page.title()).includes('V'+build.version));
   assert.equal(await nav.getByRole('link').count(),5);
   await page.goto(base+'/explorer?historique=1');
   await page.getByText('Semaine lue dans Cookidoo').waitFor();
@@ -222,6 +236,7 @@ with tempfile.TemporaryDirectory() as tmp:
    await page.setViewportSize({width,height:844});
    for(const route of ['/','/explorer','/shopping','/inventory','/cooklang','/plus','/plus/analytique']){
     await page.goto(base+route);
+    assert.ok((await page.locator('#bridge-version').textContent()).includes(build.commit.slice(0,10)),route+' version absente');
     const overflow=await page.evaluate(()=>{
      if(document.documentElement.scrollWidth<=innerWidth)return [];
      return [...document.querySelectorAll('body *')].filter(x=>x.getBoundingClientRect().right>innerWidth+1).slice(0,10)

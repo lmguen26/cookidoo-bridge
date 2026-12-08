@@ -29,6 +29,7 @@ import family_supper as supper
 import supper_page
 import cookidough_live
 import bridge_ui
+import bridge_build
 import recipe_workspace
 import more_workspace
 
@@ -58,6 +59,7 @@ class LocalConnection:
         self.guard=threading.Lock()
         self.connected=bridge is not None
         self.cookidough=None
+        self.cookidough_error=None
     def connect(self,email,password):
         with self.guard:
             if self.connected:return
@@ -72,8 +74,10 @@ class LocalConnection:
             self.connected=True
             try:
                 self.cookidough=cookidough_live.session_for(email,password)
-            except ImportError:
+            except Exception as error:
                 self.cookidough=None
+                self.cookidough_error=legacy.diagnostic(error)
+                print("Cookidough indisponible : "+self.cookidough_error,flush=True)
     def run(self,action,args):
         with self.guard:
             if not self.connected:raise RuntimeError("Connexion Cookidoo requise")
@@ -209,10 +213,11 @@ function planRecipe(r){
 """
 def page_explorer(token,admin=True):
     page=legacy.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token))
-    page=page.replace("V0.6.4.3 · session locale","V0.8.0 · Explorer")
+    page=page.replace("V0.6.4.3 · session locale",f"V{bridge_ui.VERSION} · Explorer").replace("Cookidoo Bridge 0.6.4.3",f"Cookidoo Bridge {bridge_ui.VERSION}")
     page=page.replace("</header>","</header>"+CONNECT,1)
+    page=page.replace("</body>",bridge_ui.release_notes()+"</body>",1)
     page=page.replace("<body>",'<body><div class="ui-compat-nav">'+bridge_ui.nav("more")+'</div>',1)
-    page=page.replace("</head>",'<link rel="stylesheet" href="/ui/bridge.css"></head>',1)
+    page=page.replace("</head>",'<link rel="stylesheet" href="/ui/bridge.css?v='+bridge_build.CACHE_KEY+'"></head>',1)
     page=page.replace("nav.append(compareWeek,compareAll,syncWeek,syncAll);",
         "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan);",1)
     page=page.replace("bar.append(choose,b,plan);","const direct=node('button','Planifier dans SQLite');direct.onclick=()=>planRecipe(r);bar.append(choose,b,direct);")
@@ -223,7 +228,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
     page_token = "" if https_host else token
     views = {"/inventory":"inventory","/shopping":"shopping","/cooklang":"cooklang"}
     get_routes = {"/inventory-data","/supply","/cook-documents","/cook-document","/supper-week","/supper-recipe","/account-list"}
-    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich","/account-revoke","/account-set"}
+    post_routes = {"/ingredients","/inventory","/shopping-item","/cook-import","/cook-approval","/supper-confirm","/supper-move","/supper-enrich","/catalog-refresh","/account-revoke","/account-set"}
     admin_routes = {"/ingredients","/cook-import","/cook-approval","/account-revoke","/account-set"}
     actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare","discover","cookidough_discover","cookidough_history"}
     class Handler(base):
@@ -249,6 +254,10 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 return
         def do_GET(self):
             route=urllib.parse.urlsplit(self.path)
+            if route.path == "/version":
+                if not self.allowed():
+                    self.result({"error":"forbidden"},403);return
+                self.result(bridge_build.BUILD);return
             if route.path in bridge_ui.ASSETS:
                 if not self.allowed():
                     self.result({"error":"forbidden"},403);return
@@ -266,7 +275,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 self.html_page(workspace_pages.render(views[route.path],page_token,not https_host or self.role()=="admin"))
                 return
             if route.path=="/":
-                self.html_page(bridge_ui.page("Ma semaine","week",page_token,supper_page.PANEL,supper_page.SCRIPT.replace("CONNECT_ADMIN_PLACEHOLDER",json.dumps(self.role()=="admin"))));return
+                self.html_page(bridge_ui.page("Ma semaine","week",page_token,supper_page.PANEL,supper_page.SCRIPT.replace("CONNECT_ADMIN_PLACEHOLDER",json.dumps(not https_host or self.role()=="admin"))));return
             if route.path in ("/plus","/plus/analytique"):
                 render = more_workspace.overview if route.path=="/plus" else more_workspace.analytical
                 self.html_page(render(page_token,not https_host or self.role()=="admin",bool(https_host)));return
@@ -281,7 +290,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             if not self.authorized():
                 self.result({"error":"forbidden"},401 if https_host else 403);return
             if route.path=="/connection":
-                self.result({"connected":connection.connected,"cookidough":getattr(connection,"cookidough",None) is not None});return
+                self.result({"connected":connection.connected,"cookidough_error":getattr(connection,"cookidough_error",None),"cookidough":getattr(connection,"cookidough",None) is not None,"version":bridge_ui.VERSION,"mcp_transport":"stdio séparé, non démarré par le serveur Web"});return
             try:
                 q=urllib.parse.parse_qs(route.query)
                 if route.path in get_routes:
@@ -334,6 +343,20 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                         self.result(supper.confirm(path,args["start"],args["revisions"]));return
                     if self.path=="/supper-move":
                         self.result(calendar.move(path,args["day"],args["etag"],args["destination"],args["destination_etag"]));return
+                    if self.path=="/catalog-refresh":
+                        if not connection.connected:
+                            self.result({"error":"Connecter Cookidoo avant d'actualiser le catalogue."},409);return
+                        counts={}
+                        for action in ("collections","managed","created"):
+                            try:
+                                payload=connection.run(action,{})
+                                catalog.remember_browsed(path,action,payload)
+                                counts[action]="ok"
+                            except Exception:
+                                counts[action]="unavailable"
+                        with mem.connection(path,True) as c:
+                            total=c.execute("SELECT count(*) FROM recipe").fetchone()[0]
+                        self.result({"sources":counts,"catalogue":total});return
                     if self.path=="/supper-enrich":
                         self.result(supper.refresh_card(path,connection,args["kind"],args["id"]));return
                     endpoint={"/ingredients":needs.save_ingredient,"/inventory":supply.save_stock,
@@ -381,6 +404,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
 
 def main():
     p=argparse.ArgumentParser()
+    p.add_argument("--version",action="version",version=bridge_build.LABEL)
     p.add_argument("--db",type=Path,default=mem.default_path())
     p.add_argument("--no-browser",action="store_true")
     p.add_argument("--prepare-only",action="store_true",
@@ -419,7 +443,8 @@ def main():
         factory=lambda port:handler(a.db,connection,port,token,a.https_host,a.enable_cookidoo_sync)
         with analytics.dashboard_server(a.db,a.listen,a.port,a.https_host,tls,factory) as server:
             url=f"{'https' if tls else 'http'}://{a.https_host or HOST}:{server.server_port}/"
-            print(f"Cookidoo Bridge : {url}",flush=True)
+            print(f"Cookidoo Bridge {bridge_build.LABEL} : {url}",flush=True)
+            print(f"Code : {Path(__file__).resolve()} ; SQLite : {a.db.resolve()}",flush=True)
             if not a.no_browser:webbrowser.open(url)
             server.serve_forever()
     except KeyboardInterrupt:pass
