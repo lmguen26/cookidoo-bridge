@@ -29,6 +29,7 @@ import family_supper as supper
 import supper_page
 import cookidough_live
 import bridge_ui
+import bridge_build
 import recipe_workspace
 import more_workspace
 
@@ -211,8 +212,9 @@ def page_explorer(token,admin=True):
     page=legacy.PAGE.replace("TOKEN_PLACEHOLDER",json.dumps(token))
     page=page.replace("V0.6.4.3 · session locale",f"V{bridge_ui.VERSION} · Explorer").replace("Cookidoo Bridge 0.6.4.3",f"Cookidoo Bridge {bridge_ui.VERSION}")
     page=page.replace("</header>","</header>"+CONNECT,1)
+    page=page.replace("</body>",bridge_ui.release_notes()+"</body>",1)
     page=page.replace("<body>",'<body><div class="ui-compat-nav">'+bridge_ui.nav("more")+'</div>',1)
-    page=page.replace("</head>",'<link rel="stylesheet" href="/ui/bridge.css"></head>',1)
+    page=page.replace("</head>",'<link rel="stylesheet" href="/ui/bridge.css?v='+bridge_build.CACHE_KEY+'"></head>',1)
     page=page.replace("nav.append(compareWeek,compareAll,syncWeek,syncAll);",
         "const loadPlan=node('button','Importer le plan SQLite');loadPlan.onclick=()=>importSelected(d.start,d.end);const migratePlan=node(\'button\',\'Copier les brouillons vers SQLite\');migratePlan.onclick=()=>migrateDraft(d.start,d.end);nav.append(loadPlan,migratePlan);",1)
     page=page.replace("bar.append(choose,b,plan);","const direct=node('button','Planifier dans SQLite');direct.onclick=()=>planRecipe(r);bar.append(choose,b,direct);")
@@ -249,6 +251,10 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 return
         def do_GET(self):
             route=urllib.parse.urlsplit(self.path)
+            if route.path == "/version":
+                if not self.allowed():
+                    self.result({"error":"forbidden"},403);return
+                self.result(bridge_build.BUILD);return
             if route.path in bridge_ui.ASSETS:
                 if not self.allowed():
                     self.result({"error":"forbidden"},403);return
@@ -395,6 +401,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
 
 def main():
     p=argparse.ArgumentParser()
+    p.add_argument("--version",action="version",version=bridge_build.LABEL)
     p.add_argument("--db",type=Path,default=mem.default_path())
     p.add_argument("--no-browser",action="store_true")
     p.add_argument("--prepare-only",action="store_true",
@@ -433,7 +440,7 @@ def main():
         factory=lambda port:handler(a.db,connection,port,token,a.https_host,a.enable_cookidoo_sync)
         with analytics.dashboard_server(a.db,a.listen,a.port,a.https_host,tls,factory) as server:
             url=f"{'https' if tls else 'http'}://{a.https_host or HOST}:{server.server_port}/"
-            print(f"Cookidoo Bridge V{bridge_ui.VERSION} : {url}",flush=True)
+            print(f"Cookidoo Bridge {bridge_build.LABEL} : {url}",flush=True)
             print(f"Code : {Path(__file__).resolve()} ; SQLite : {a.db.resolve()}",flush=True)
             if not a.no_browser:webbrowser.open(url)
             server.serve_forever()
