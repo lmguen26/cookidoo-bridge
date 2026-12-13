@@ -67,6 +67,8 @@ class SupperTests(unittest.TestCase):
             with memory.write(self.path) as c:memory.upsert_recipe(c,recipe)
             planner.save_traits(self.path,"official",recipe["id"],{"category":"main","complete_meal":True,"cuisine":("italien","mexicain","thai")[i%3]})
         themed=supper.week(self.path,self.start,theme="mexicain")
+        self.assertEqual(themed["theme_main_count"],8)
+        self.assertEqual(supper.week(self.path,self.start,theme="libanais")["theme_main_count"],0)
         for days in themed["strategies"].values():
             self.assertTrue(all(len(day["options"])==2 for day in days))
             self.assertTrue(all(x["cuisine"]=="mexicain" for day in days for x in day["options"]))
