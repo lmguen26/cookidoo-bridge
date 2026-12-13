@@ -31,6 +31,7 @@ jobs:
           echo "COOKCLI=$work/cook" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s local -p 'test_local_cookidoo.py' -v
       - run: python -m unittest discover -s local -p 'test_family_supper.py' -v
+      - run: python -m unittest discover -s local -p 'test_family_v080.py' -v
       - run: python -m unittest discover -s local -p 'test_cookidough_live.py' -v
       - name: Verify real pinned Cookidough imports with Bridge dependencies
         run: |
