@@ -3,9 +3,12 @@ import json
 import subprocess
 from pathlib import Path
 
-VERSION = "0.8.3.1"
+VERSION = "0.8.3.2"
 ROOT = Path(__file__).resolve().parents[1]
 CHANGES = (
+    "Publication groupée de toutes les recettes sélectionnées, plusieurs par jour.",
+    "Date de la carte utilisée pour ajouter une recette à ma semaine.",
+    "Console de session séparée et actualisée automatiquement.",
     "Présence Cookidoo par recette et journal de publication détaillé.",
     "Distinction entre confirmation locale et publication distante.",
     "Formulaire de connexion visible en mode local, autorisation serveur conservée.",

@@ -382,7 +382,7 @@ class Bridge:
             result["status"]="already_present"
         elif (day,key) in self.calendar_uncertain:
             result["status"]="uncertain"
-        elif rows:
+        elif rows and args.get("allow_existing") is not True:
             result["status"]="occupied"
         else:
             token=secrets.token_urlsafe(24)
@@ -404,7 +404,7 @@ class Bridge:
             return {"status":"blocked","date":day.isoformat(),"title":title,"reason":calendar_diagnostic(error)}
         if key in current:
             return {"status":"already_present","date":day.isoformat(),"title":title,"entries":list(current.values())}
-        if frozenset(current)!=before or current:
+        if frozenset(current)!=before:
             return {"status":"changed","date":day.isoformat(),"title":title,"entries":list(current.values())}
         if (day,key) in self.calendar_uncertain:
             return {"status":"uncertain","date":day.isoformat(),"title":title}
@@ -425,7 +425,7 @@ class Bridge:
         except Exception as error:
             print("  Vérification calendrier : "+diagnostic(error),flush=True)
             return {"status":"uncertain","date":day.isoformat(),"title":title,"reason":("Écriture : "+mutation_error+" ; " if mutation_error else "")+"Relecture : "+calendar_diagnostic(error)}
-        if key in after:
+        if key in after and before <= frozenset(after):
             self.calendar_uncertain.discard((day,key))
             return {"status":"verified","date":day.isoformat(),"title":title,"entries":list(after.values())}
         return {"status":"uncertain","date":day.isoformat(),"title":title,"entries":list(after.values()),"reason":("Écriture : "+mutation_error+" ; " if mutation_error else "")+"Recette absente après relecture"}

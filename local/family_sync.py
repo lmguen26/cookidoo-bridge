@@ -30,7 +30,7 @@ def key(recipe):
     return recipe["kind"], recipe["id"]
 
 
-def preview(path, connection, day, owner):
+def preview(path, connection, day, owner, recipe_key=None):
     day = calendar.editable(day)
     state = calendar.read(path, day, day)["days"][0]
     read_failed = False
@@ -43,9 +43,9 @@ def preview(path, connection, day, owner):
     observed = {key(ref) for ref in remote["entries"]}
     items = [{"recipe": ref, "status": ("local_only" if not eligible(ref) else
               "failed" if read_failed else "already_present" if key(ref) in observed else "pending")}
-             for ref in state["components"]]
+             for ref in state["components"] if recipe_key is None or key(ref)==recipe_key]
     pending = [item["recipe"] for item in items if item["status"] == "pending"]
-    status = "pending" if len(pending) == 1 and not observed else "conflict" if pending else "already_present"
+    status = "pending" if len(pending) == 1 and (recipe_key is not None or not observed) else "conflict" if pending else "already_present"
     if not items or all(item["status"] == "local_only" for item in items):
         status = "local_only"
     if read_failed and any(eligible(ref) for ref in state["components"]):
@@ -79,7 +79,7 @@ def finish(path, identifier, status, detail):
     return {"id": identifier, "status": status, "detail": detail}
 
 
-def confirm(path, connection, identifier, owner):
+def confirm(path, connection, identifier, owner, allow_existing=False):
     if not isinstance(identifier, str) or len(identifier) != 32:
         raise ValueError("Confirmation invalide")
     with mem.write(path) as c:
@@ -98,7 +98,7 @@ def confirm(path, connection, identifier, owner):
         # Commit the uncertainty before crossing the network boundary.
         c.execute("UPDATE bridge_sync SET status='uncertain' WHERE id=?", (identifier,))
     try:
-        response = connection.confirm_addition(day, recipe)
+        response = connection.confirm_addition(day, recipe, allow_existing=True) if allow_existing else connection.confirm_addition(day, recipe)
     except Exception:
         return {"id": identifier, "status": "uncertain"}
     status = response.get("status")
@@ -108,7 +108,7 @@ def confirm(path, connection, identifier, owner):
             mem.import_calendar(path, {"days": [observed]}, [day])
         except Exception:
             return {"id": identifier, "status": "uncertain"}
-        if key(recipe) in {key(ref) for ref in observed["entries"]}:
+        if {key(recipe), *(key(ref) for ref in json.loads(row['observed']))} <= {key(ref) for ref in observed["entries"]}:
             return finish(path, identifier, status, {"date": day})
     elif status == "failed":
         return finish(path, identifier, "failed", {"date":day,"before_write":True})
@@ -144,3 +144,27 @@ def journal(path, start, end):
         rows = c.execute("""SELECT id,day,status,created_at,plan,observed,result FROM bridge_sync
             WHERE day BETWEEN ? AND ? ORDER BY created_at DESC LIMIT 100""", (start, end))
         return [dict(row, plan=json.loads(row['plan']), observed=json.loads(row['observed']), result=json.loads(row['result']) if row['result'] else None) for row in rows]
+
+
+def publish_day(path, connection, day, etag, owner, emit=lambda message: None):
+    """Publish every saved component independently; never retry uncertain writes."""
+    day = calendar.editable(day)
+    state = calendar.read(path, day, day)["days"][0]
+    if state["etag"] != etag:
+        raise calendar.Conflict("Le plan a changé; actualiser avant publication.")
+    results = []
+    for recipe in state["components"]:
+        if calendar.read(path, day, day)["days"][0]["etag"] != etag:
+            raise calendar.Conflict("Le plan a changé pendant la publication.")
+        emit(day+" | "+recipe["title"]+" | Lecture Cookidoo")
+        if not eligible(recipe):
+            status = "local_only"
+        else:
+            p = preview(path, connection, day, owner, key(recipe))
+            status = p["status"]
+            if status == "pending":
+                emit(day+" | "+recipe["title"]+" | Envoi")
+                status = confirm(path, connection, p["id"], owner, allow_existing=True)["status"]
+        results.append({"recipe":recipe,"status":status})
+        emit(day+" | "+recipe["title"]+" | "+status)
+    return {"day":day,"items":results}

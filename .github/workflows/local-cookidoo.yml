@@ -1,7 +1,7 @@
 name: Local Cookidoo qualification
 on:
   push:
-    branches: [main, feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064, feat/local-cookidoo-v0641, fix/local-cookidoo-v0641-week, feat/local-cookidoo-v0642, fix/local-cookidoo-v06421, fix/local-cookidoo-v06422, fix/local-cookidoo-v06423, feat/local-cookidoo-v0643, feat/bridge-v066, feat/bridge-v0661-unified, feat/bridge-v0662-calendar, feat/bridge-v080, feat/bridge-v081-ux-redesign, fix/bridge-v0811-weekly-recovery, fix/bridge-v0812-scenario-regeneration, feat/bridge-v082-cookidough, fix/bridge-v0821-release-diagnostics, fix/bridge-v083-stabilization, fix/bridge-v0831-sync-visibility]
+    branches: [main, feat/local-cookidoo-ui, feat/local-cookidoo-v062, feat/local-cookidoo-v064, feat/local-cookidoo-v0641, fix/local-cookidoo-v0641-week, feat/local-cookidoo-v0642, fix/local-cookidoo-v06421, fix/local-cookidoo-v06422, fix/local-cookidoo-v06423, feat/local-cookidoo-v0643, feat/bridge-v066, feat/bridge-v0661-unified, feat/bridge-v0662-calendar, feat/bridge-v080, feat/bridge-v081-ux-redesign, fix/bridge-v0811-weekly-recovery, fix/bridge-v0812-scenario-regeneration, feat/bridge-v082-cookidough, fix/bridge-v0821-release-diagnostics, fix/bridge-v083-stabilization, fix/bridge-v0831-sync-visibility, fix/bridge-v0832-batch-publish]
   pull_request:
     paths: ['local/**', '.github/workflows/local-cookidoo.yml']
 permissions:
@@ -31,6 +31,7 @@ jobs:
           echo "COOKCLI=$work/cook" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s local -p 'test_local_cookidoo.py' -v
       - run: python -m unittest discover -s local -p 'test_family_supper.py' -v
+      - run: python -m unittest discover -s local -p 'test_family_v080.py' -v
       - run: python -m unittest discover -s local -p 'test_cookidough_live.py' -v
       - name: Verify real pinned Cookidough imports with Bridge dependencies
         run: |

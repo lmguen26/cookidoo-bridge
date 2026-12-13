@@ -37,7 +37,7 @@ class Remote:
         assert action=="calendar_compare"
         return {"days":[{"date":args["dates"][0],"known":True,"entries":[dict(ref) for ref in self.items]}]}
 
-    def confirm_addition(self,day,recipe):
+    def confirm_addition(self,day,recipe,allow_existing=False):
         self.calls+=1
         self.items.append({k:recipe[k] for k in ("kind","id","title")})
         if self.interrupt:
@@ -67,6 +67,21 @@ class FamilyV080Tests(unittest.TestCase):
         with mem.connection(self.path,True) as c:
             self.assertEqual({r[0] for r in c.execute("SELECT version FROM bridge_migration")},set(range(1,13)))
             self.assertTrue(all(r["strict"] for r in c.execute("PRAGMA table_list") if r["name"].startswith("bridge_")))
+
+    def test_batch_two_recipes_preserves_existing_and_is_idempotent(self):
+        state=self.edit(TODAY,OFFICIAL,OTHER)
+        remote=Remote()
+        existing={"kind":"official","id":"r999","title":"Existant"}
+        remote.items.append(existing)
+        log=[]
+        result=sync.publish_day(self.path,remote,TODAY,state["etag"],"admin",log.append)
+        self.assertEqual([i["status"] for i in result["items"]],["verified","verified"])
+        self.assertEqual(remote.items,[existing,OFFICIAL,OTHER])
+        self.assertEqual(remote.calls,2)
+        again=sync.publish_day(self.path,remote,TODAY,state["etag"],"admin")
+        self.assertEqual([i["status"] for i in again["items"]],["already_present","already_present"])
+        self.assertEqual(remote.calls,2)
+        self.assertEqual(len(log),6)
 
     def test_sync_explicit_duplicate_and_concurrent_confirmation(self):
         self.edit(TODAY,OFFICIAL)
