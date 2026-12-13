@@ -4,7 +4,7 @@ param(
     [switch]$NoLaunch
 )
 $ErrorActionPreference = 'Stop'
-$branch = 'fix/bridge-v0832-batch-publish'
+$branch = 'feat/bridge-v0833-sqlite-explorer'
 $repo = 'https://github.com/lmguen26/cookidoo-bridge.git'
 if (-not (Test-Path -LiteralPath $InstallDir)) {
     git clone --branch $branch --single-branch $repo $InstallDir
@@ -16,7 +16,7 @@ if (-not (Test-Path -LiteralPath $InstallDir)) {
     if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Le dossier de travail contient des modifications locales.' }
     $current = git -C $InstallDir branch --show-current
     if ($LASTEXITCODE -ne 0) { throw 'Impossible de lire la branche active.' }
-    if ($current -in @('feat/bridge-v080', 'feat/bridge-v081-ux-redesign', 'fix/bridge-v0811-weekly-recovery', 'fix/bridge-v0812-scenario-regeneration', 'feat/bridge-v082-cookidough', 'fix/bridge-v0821-release-diagnostics', 'fix/bridge-v083-stabilization', 'fix/bridge-v0831-sync-visibility', 'main')) {
+    if ($current -in @('feat/bridge-v080', 'feat/bridge-v081-ux-redesign', 'fix/bridge-v0811-weekly-recovery', 'fix/bridge-v0812-scenario-regeneration', 'feat/bridge-v082-cookidough', 'fix/bridge-v0821-release-diagnostics', 'fix/bridge-v083-stabilization', 'fix/bridge-v0831-sync-visibility', 'fix/bridge-v0832-batch-publish', 'main')) {
         git -C $InstallDir fetch origin "${branch}:refs/remotes/origin/$branch"
         if ($LASTEXITCODE -ne 0) { throw 'Echec du telechargement de la nouvelle branche.' }
         git -C $InstallDir merge-base --is-ancestor HEAD "origin/$branch"
@@ -62,7 +62,7 @@ if ($LASTEXITCODE -ne 0 -or $installed -ne $expected) { throw 'Le commit install
 $buildJson = & $python (Join-Path $InstallDir 'local\bridge_build.py')
 if ($LASTEXITCODE -ne 0) { throw 'Identite de version indisponible.' }
 $build = $buildJson | ConvertFrom-Json
-if ($build.version -ne '0.8.3.2' -or $build.commit -ne $installed -or $build.dirty -ne $false) { throw 'Version installee incorrecte.' }
+if ($build.version -ne '0.8.3.3' -or $build.commit -ne $installed -or $build.dirty -ne $false) { throw 'Version installee incorrecte.' }
 Write-Host ("Cookidoo Bridge V{0} | commit {1}" -f $build.version, $build.commit) -ForegroundColor Green
 Write-Host "Code : $InstallDir"
 Write-Host "SQLite : $Database"
