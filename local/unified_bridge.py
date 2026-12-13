@@ -88,11 +88,11 @@ class LocalConnection:
                              else cookidough_live.history(self.cookidough))
                 return self.bridge.run(operation)
             return self.bridge.run(self.bridge.query(action,args))
-    def confirm_addition(self, day, recipe):
+    def confirm_addition(self, day, recipe, allow_existing=False):
         with self.guard:
             if not self.connected:
                 return {"status":"failed"}
-            args = {"date": day, "kind": recipe["kind"], "id": recipe["id"]}
+            args = {"date": day, "kind": recipe["kind"], "id": recipe["id"], "allow_existing": allow_existing}
             try:
                 preview = self.bridge.run(self.bridge.query("calendar_preview", args))
             except Exception:
@@ -224,6 +224,14 @@ def page_explorer(token,admin=True):
     return page.replace("journalRender();\nvoid showWeek(isoLocal(new Date()));","journalRender();\n"+IMPORT_JS+PLAN_RECIPE_JS+("const canConnect="+json.dumps(admin)+";")+CONNECT_JS+"void showWeek(isoLocal(new Date()));",1)
 
 def handler(path,connection,port,token,https_host=None,enable_sync=False):
+    from collections import deque
+    from threading import Lock
+    from datetime import datetime
+    events=deque(maxlen=2000)
+    events_lock=Lock()
+    def emit(message):
+        with events_lock:
+            events.append(datetime.now().isoformat(timespec='seconds')+' | '+message)
     base=analytics.handler(path,port,token=token,https_host=https_host)
     page_token = "" if https_host else token
     views = {"/inventory":"inventory","/shopping":"shopping","/cooklang":"cooklang"}
@@ -232,6 +240,10 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
     admin_routes = {"/ingredients","/cook-import","/cook-approval","/account-revoke","/account-set"}
     actions={"collections","managed","created","week","search","details","calendar_preview","calendar_confirm","calendar_compare","discover","cookidough_discover","cookidough_history"}
     class Handler(base):
+        def log_request(self, code='-', size='-'):
+            route=urllib.parse.urlsplit(self.path).path
+            if route not in ('/session-log-data','/session-log','/ui/bridge.js','/ui/bridge.css'):
+                emit(str(self.command)+' '+route+' | HTTP '+str(code))
         def authorized(self):
             return self.allowed() and bool(self.role())
         def sync_owner(self):
@@ -254,6 +266,16 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 return
         def do_GET(self):
             route=urllib.parse.urlsplit(self.path)
+            if route.path in ("/session-log","/session-log-data"):
+                if not self.allowed() or self.role()!="admin":
+                    self.result({"error":"forbidden"},403);return
+                if route.path=="/session-log-data":
+                    with events_lock:
+                        data=list(events)
+                    self.result(data);return
+                self.html_page(bridge_ui.page("Journal de session","more",page_token,
+                    '<h1>Journal de session</h1><pre id="console" style="background:#080b08;color:#7cff78;font:14px monospace;padding:16px;height:70vh;overflow:auto;white-space:pre-wrap" role="log"></pre>',
+                    "async function refresh(){try{const rows=await BridgeUI.request('/session-log-data');const box=document.getElementById('console');const follow=box.scrollHeight-box.scrollTop-box.clientHeight<40;box.textContent=rows.join('\\n');if(follow)box.scrollTop=box.scrollHeight}catch(e){document.getElementById('console').textContent=e.message}} refresh();setInterval(refresh,1000);"));return
             if route.path == "/version":
                 if not self.allowed():
                     self.result({"error":"forbidden"},403);return
@@ -318,7 +340,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 else:self.result(selected_refs(path,q["start"][0],q["end"][0]))
             except Exception:self.result({"error":"Période invalide"},400)
         def do_POST(self):
-            sync_routes = {"/sync-preview", "/sync-confirm", "/sync-reconcile"}
+            sync_routes = {"/sync-preview", "/sync-confirm", "/sync-reconcile", "/sync-publish-day"}
             if self.path not in ("/connect","/calendar-edit") and self.path not in sync_routes and self.path not in post_routes and not self.path.startswith("/api/"):
                 return super().do_POST()
             if not self.authorized():
@@ -365,10 +387,12 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                     data=args["documents"] if self.path=="/cook-import" else args
                     self.result(endpoint(path,data));return
                 if self.path in sync_routes:
-                    if self.role() != "admin" or self.path == "/sync-confirm" and not enable_sync:
+                    if self.role() != "admin" or self.path in ("/sync-confirm","/sync-publish-day") and not enable_sync:
                         self.result({"error":"Synchronisation non autorisée."},403);return
                     owner = self.sync_owner()
-                    if self.path == "/sync-preview":
+                    if self.path == "/sync-publish-day":
+                        data = sync.publish_day(path,connection,args["day"],args["etag"],owner,emit)
+                    elif self.path == "/sync-preview":
                         data = sync.preview(path,connection,args["day"],owner)
                         data["can_confirm"] = enable_sync and data["status"] == "pending"
                     elif self.path == "/sync-confirm":
