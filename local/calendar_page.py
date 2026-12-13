@@ -5,7 +5,7 @@ PAGE=r"""<h1>Calendrier Cookidoo</h1>
 <p>Vos soupers choisis restent dans Ma semaine. La comparaison lit le calendrier Cookidoo. Tout ajout exige une confirmation séparée.</p><p><a href="/">Retour à Ma semaine</a></p>
 <form id="range"><label>Début <input id="start" type="date" required></label><label>Horizon <select id="days"><option>7</option><option>30</option><option>90</option></select></label><button>Actualiser</button><button type="button" id="prev">− 7 jours</button><button type="button" id="next">+ 7 jours</button></form>
 <p id="status" class="ui-status" role="status"></p><div id="grid" class="ui-recipe-grid library"></div>
-<section><details><summary>Journal de synchronisation</summary><div id="sync-journal"></div></details></section>
+<section><details open><summary>Journal de synchronisation</summary><div id="sync-journal"></div></details></section>
 <dialog id="sync-dialog"><h2>Comparer à Cookidoo</h2><div id="sync-output"></div><button id="sync-close">Fermer</button></dialog>
 <dialog id="editor"><h2 id="edit-title">Modifier le repas</h2><label>Rechercher une recette <input id="query" maxlength="120"></label><button id="search">Rechercher</button><p><label>Plat principal <select id="main"></select></label> <label>Portions du plat <input id="main-portions" type="number" min="1" max="100"></label></p><p><label>Accompagnement <select id="side"></select></label> <label>Portions de l’accompagnement <input id="side-portions" type="number" min="1" max="100"></label></p><div id="extra"></div><button type="button" id="add-component">Ajouter une préparation</button><p><label><input id="locked" type="checkbox"> Verrouiller</label></p><div class="line"><button id="save">Enregistrer</button><button id="cancel">Annuler</button></div><p id="edit-status" role="status"></p></dialog>
 """
@@ -26,7 +26,9 @@ async function journal(start,end){
  const target=$('sync-journal');try{
  const rows=await api('/sync-journal?'+new URLSearchParams({start,end}));target.replaceChildren();
  for(const r of rows){
-  const row=el('p',r.day+' · '+(syncLabels[r.status]||r.status));
+  const row=el('p',new Date(r.created_at).toLocaleString('fr-CA')+' · '+r.day+' · '+(syncLabels[r.status]||r.status));
+  for(const item of r.plan||[])row.append(el('small',' · À envoyer : '+(item.title||item.id)));
+  for(const item of r.observed||[])row.append(el('small',' · Observé avant envoi : '+(item.title||item.id)));
   if(r.status==='uncertain')row.append(button('Relire Cookidoo',async()=>{try{await api('/sync-reconcile',{id:r.id});await load()}catch(e){$('status').textContent=e.message}}));
   target.append(row);
  }
@@ -37,6 +39,7 @@ async function compare(day){
  try{
   const r=await api('/sync-preview',{day});target.replaceChildren(el('p',syncLabels[r.status]||r.status));
   for(const item of r.items)target.append(el('p',item.recipe.title+' · '+(syncLabels[item.status]||item.status)));
+  if(r.status==='pending'&&!r.can_confirm)target.append(el('p','Publication désactivée : lancer avec -EnableCookidooSync et un compte gestionnaire.'));
   if(r.can_confirm){const confirm=button('Confirmer l’ajout dans Cookidoo',async()=>{
    confirm.disabled=true;
    try{const result=await api('/sync-confirm',{id:r.id});target.append(el('p',syncLabels[result.status]||result.status));await load()}
