@@ -21,7 +21,7 @@ PANEL = """
 <label>Cuisine <select id="supper-theme"><option value="varie">Cuisines variées</option><option value="libre">Sans préférence</option><option value="italien">Italienne</option><option value="francais">Française</option><option value="mexicain">Mexicaine</option><option value="quebecois">Québécoise</option><option value="thai">Thaïlandaise</option><option value="indien">Indienne</option><option value="japonais">Japonaise</option><option value="mediterraneen">Méditerranéenne</option><option value="chinois">Chinoise</option><option value="libanais">Libanaise</option><option value="grec">Grecque</option></select></label>
 <label>Semaine du <input id="plan-start" type="date" required></label>
 <button id="supper-generate" type="submit">Générer les scénarios</button>
-<button id="supper-more" type="button" class="secondary" aria-label="Régénérer les propositions">Régénérer</button><button id="supper-confirm" type="button">Confirmer ma semaine</button><small>Confirmation locale uniquement. Publication séparée dans Cookidoo.</small>
+<button id="supper-more" type="button" class="secondary" aria-label="Régénérer les propositions">Régénérer</button><button id="supper-publish" type="button" disabled>Publier ma sélection dans Cookidoo</button><a class="ui-button secondary" href="/session-log" target="_blank" rel="noopener">Journal de session</a><button id="supper-confirm" type="button">Confirmer ma semaine</button><small>Confirmation locale uniquement. Publication séparée dans Cookidoo.</small>
 </form>
 <div class="ui-actions ui-week-tools">
 <button id="supper-discover" type="button" class="secondary" hidden>Intégrer les suggestions Cookidoo</button>
@@ -93,8 +93,8 @@ SCRIPT = r"""
   url.searchParams.set('jour',ui.day);url.searchParams.set('strategie',mode.value);url.searchParams.set('theme',$('supper-theme').value);
   history.replaceState(null,'',url);
  }
- function mealCard(item,i){
-  return card({...ui.facts.get(key(item)),...item},{role:roles[i]||'Complément',plannedPortions:item.portions,compact:ui.view==='week',action:{label:'Ajouter à ma semaine',run:recipe=>BridgeUI.plan(recipe,ui.day)}});
+ function mealCard(item,i,day){
+  return card({...ui.facts.get(key(item)),...item},{role:roles[i]||'Complément',plannedPortions:item.portions,compact:ui.view==='week',action:{label:'Ajouter à ma semaine',run:recipe=>BridgeUI.plan(recipe,day)}});
  }
  function totalsLine(totals){
   if(!totals)return '';
@@ -150,7 +150,7 @@ SCRIPT = r"""
    const kept=el('div',null,'ui-supper-picked supper-picked');
    kept.append(el('h3',row.locked?'Souper verrouillé':'Souper choisi'));
    row.components.forEach((item,i)=>{
-    kept.append(mealCard(item,i));
+    kept.append(mealCard(item,i,row.day));
     const present=observed?.known&&observed.recipes?.some(r=>key(r)===key(item));
     const eligible=['official','created'].includes(item.kind)&&!item.id.startsWith('cook-');
     kept.append(el('p',!eligible?'Préparation locale uniquement':present?(live?'Présent dans Cookidoo · vérifié maintenant':'Présent au dernier relevé Cookidoo'):observed?.known?(live?'À publier · absent de Cookidoo':'Absent au dernier relevé · à vérifier'):'Publication non vérifiée','ui-status'));
@@ -177,7 +177,7 @@ SCRIPT = r"""
     const label=i===0?'A':'B',proposal=el('div',null,'ui-supper-option supper-option');
     proposal.append(el('h3','Proposition '+label));
     if(option.cuisine&&option.cuisine!=='unknown'){const label=[...$('supper-theme').options].find(x=>x.value===option.cuisine)?.textContent||option.cuisine;proposal.append(el('small',label+(option.cuisine_confidence==='inferred'?' · estimée':''),'ui-cuisine'));}
-    option.components.forEach((item,n)=>proposal.append(mealCard(item,n)));
+    option.components.forEach((item,n)=>proposal.append(mealCard(item,n,row.day)));
     const timing=totalsLine(option.totals);if(timing)proposal.append(el('small',timing,'ui-meal-total'));
     if(option.warnings.length){
      const notes=el('details');notes.append(el('summary','Points à vérifier'));
@@ -332,6 +332,22 @@ SCRIPT = r"""
   catch(error){$('supper-connect-status').textContent=error.message}
   finally{form.elements.password.value='';b.disabled=false}
  };
+ $('supper-publish').onclick=guarded(async()=>{
+  if(!ui.data)return;
+  const rows=ui.data.days.filter(r=>editable(r)&&r.components.length);
+  if(!rows.length){status.textContent='Aucune recette sélectionnée à publier.';return}
+  const total=rows.reduce((n,r)=>n+r.components.length,0);
+  let done=0;const counts={};
+  for(const row of rows){
+   status.textContent='Publication '+done+' / '+total+' recettes…';
+   try{
+    const result=await request('/sync-publish-day',{day:row.day,etag:row.etag});
+    for(const item of result.items){counts[item.status]=(counts[item.status]||0)+1;done++}
+   }catch(error){counts.failed=(counts.failed||0)+row.components.length;done+=row.components.length}
+  }
+  ui.remote=null;await loadWeek();
+  status.textContent='Publication terminée : '+Object.entries(counts).map(([k,n])=>n+' '+({verified:'vérifié(s)',already_present:'déjà présent(s)',uncertain:'incertain(s)',local_only:'local(aux)',failed:'échec(s)',conflict:'conflit(s)'}[k]||k)).join(' · ');
+ });
  $('supper-confirm').onclick=guarded(async()=>{
   if(ui.data){await request('/supper-confirm',{start:ui.data.start,revisions:ui.data.days.map(row=>row.etag)});await loadWeek()}
  });
@@ -344,6 +360,7 @@ SCRIPT = r"""
  void connection().then(connected=>{
   ui.connected=connected;$('catalog-refresh').disabled=!connected;
   if(connected)void request('/connection').then(d=>{
+   $('supper-publish').disabled=!d.sync_enabled;
    $('publication-state').textContent=d.sync_enabled?'Publication autorisée après confirmation séparée.':'Publication désactivée. Lancer avec -EnableCookidooSync pour autoriser les ajouts.';
    for(const id of ['cookidough-recommend','cookidough-search','cookidough-ingredients','cookidough-history'])$(id).disabled=!d.cookidough;
    $('cookidough-status').textContent=d.cookidough?'Cookidough disponible · lecture seule':'Cookidough indisponible : '+(d.cookidough_error||'relancer l’installation.');
