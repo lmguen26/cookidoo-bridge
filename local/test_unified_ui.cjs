@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as tmp:
   await page.locator('#supper-connect button').click();
   await page.getByText('Cookidoo connecté',{exact:true}).waitFor();
   const build=await (await page.request.get(base+'/version')).json();
-  assert.equal(build.version,'0.8.3.1');
+  assert.equal(build.version,'0.8.3.2');
   assert.match(build.commit,/^[a-f0-9]{40}$/);
   assert.equal(await page.locator('#bridge-version').textContent(),'V'+build.version+' · '+build.commit.slice(0,10));
   assert.ok((await page.title()).includes('V'+build.version));
@@ -111,6 +111,8 @@ with tempfile.TemporaryDirectory() as tmp:
   assert.equal(await page.locator('#library-date').inputValue(),await day.getAttribute('data-supper-day'));
   await page.locator('#library-plan-close').click();
   await page.locator('#library-plan').waitFor({state:'hidden'});
+  assert.equal(await page.getByRole('button',{name:'Publier ma sélection dans Cookidoo'}).isDisabled(),true);
+  await page.getByRole('link',{name:'Journal de session'}).waitFor();
   const keptTitle=await second.locator('.supper-recipe h4').textContent();
   await day.getByText('30 min au total',{exact:true}).first().waitFor();
   const selectedDay=await day.getAttribute('data-supper-day');
