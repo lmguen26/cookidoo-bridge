@@ -3,9 +3,10 @@ import json
 import subprocess
 from pathlib import Path
 
-VERSION = "0.8.3.2"
+VERSION = "0.8.3.3"
 ROOT = Path(__file__).resolve().parents[1]
 CHANGES = (
+    "Explorateur SQLite en lecture seule : tables, recherche, filtres et tri.",
     "Publication groupée de toutes les recettes sélectionnées, plusieurs par jour.",
     "Date de la carte utilisée pour ajouter une recette à ma semaine.",
     "Console de session séparée et actualisée automatiquement.",
