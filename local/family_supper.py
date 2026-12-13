@@ -134,13 +134,14 @@ def week(path, sunday, rotation=0, theme="varie"):
         state = [cal.read_day(c, day) for day in dates]
         confirmed = c.execute("SELECT revision FROM bridge_supper_week WHERE sunday=?", (sunday,)).fetchone() if ana.exists(c,"bridge_supper_week") else None
         keys = {(row["kind"],row["recipe_id"]) for row in c.execute("SELECT kind,recipe_id FROM bridge_recipe_detail WHERE payload IS NOT NULL")} if ana.exists(c,"bridge_recipe_detail") else []
+    cuisines={key:cuisine_of(recipe) for key,recipe in recipes.items()}
+    theme_main_count=sum(eligible_main(r) and not r["excluded"] and (theme in ("varie","libre") or cuisines[k][0]==theme) for k,r in recipes.items())
     previous = {}
     # Replay prior generations against one immutable snapshot, so exclusions
     # always refer to the actual previous generation, not an approximation.
     for generation in range(rotation+1):
         scenarios = {}
         used_refs = {(item["kind"],item["id"]) for row in state for item in row["components"]}
-        cuisines={key:cuisine_of(recipe) for key,recipe in recipes.items()}
         for mode, novel_days in planner.MODES.items():
             diversity, used, reusable = Counter(), Counter(), set()
             proposed=Counter()
@@ -221,7 +222,7 @@ def week(path, sunday, rotation=0, theme="varie"):
     metadata = [dict(ref(recipes[k]),familiar=bool(counts[k]),assignments=counts[k],
                      last_planned=latest.get(k),cached=k in keys)
                 for k in sorted(used_refs) if k in recipes]
-    return {"start":sunday,"days":state,"strategies":scenarios,"recipes":metadata,"theme":theme,"rotation":rotation,"catalogue_count":len(recipes),"main_count":sum(eligible_main(r) and not r["excluded"] for r in recipes.values()),
+    return {"start":sunday,"days":state,"strategies":scenarios,"recipes":metadata,"theme":theme,"theme_main_count":theme_main_count,"rotation":rotation,"catalogue_count":len(recipes),"main_count":sum(eligible_main(r) and not r["excluded"] for r in recipes.values()),
             "confirmed": bool(confirmed and confirmed[0] == planner.revision([x["etag"] for x in state]))}
 
 
