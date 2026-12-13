@@ -290,7 +290,7 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
             if not self.authorized():
                 self.result({"error":"forbidden"},401 if https_host else 403);return
             if route.path=="/connection":
-                self.result({"connected":connection.connected,"cookidough_error":getattr(connection,"cookidough_error",None),"cookidough":getattr(connection,"cookidough",None) is not None,"version":bridge_ui.VERSION,"mcp_transport":"stdio séparé, non démarré par le serveur Web"});return
+                self.result({"connected":connection.connected,"sync_enabled":enable_sync and self.role()=="admin","cookidough_error":getattr(connection,"cookidough_error",None),"cookidough":getattr(connection,"cookidough",None) is not None,"version":bridge_ui.VERSION,"mcp_transport":"stdio séparé, non démarré par le serveur Web"});return
             try:
                 q=urllib.parse.parse_qs(route.query)
                 if route.path in get_routes:
