@@ -187,6 +187,14 @@ SCRIPT = r"""
     if(editable(row)){proposal.append(button('Choisir '+label,guarded(()=>save(row,option.components,false,true)),false));proposal.append(button('Adapter ce souper',()=>edit(row,option.components)));}
     options.append(proposal);
    });
+   const offered=strategies[mode.value][index].options;
+   if(editable(row)&&offered.length>1){
+    options.append(button('Sélectionner A et B',guarded(()=>{
+     const combined=new Map(row.components.map(item=>[key(item),item]));
+     for(const option of offered)for(const item of option.components)if(!combined.has(key(item)))combined.set(key(item),item);
+     return save(row,[...combined.values()],false);
+    })));
+   }
    if(!options.children.length)options.append(el('p',strategies[mode.value][index].reason==='absence'?'Absence prévue.':'Aucune recette admissible. Actualisez le catalogue ou changez de cuisine.','ui-empty'));
    day.append(options);
    if(editable(row)&&!row.components.length)day.append(button('Composer un souper',()=>edit(row)));
