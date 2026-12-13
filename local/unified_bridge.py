@@ -19,6 +19,8 @@ import family_calendar as calendar
 import family_sync as sync
 import family_access as access
 import calendar_page
+import database_browser
+import database_page
 import workspace_pages
 import family_needs as needs
 import family_supply as supply
@@ -276,6 +278,19 @@ def handler(path,connection,port,token,https_host=None,enable_sync=False):
                 self.html_page(bridge_ui.page("Journal de session","more",page_token,
                     '<h1>Journal de session</h1><pre id="console" style="background:#080b08;color:#7cff78;font:14px monospace;padding:16px;height:70vh;overflow:auto;white-space:pre-wrap" role="log"></pre>',
                     "async function refresh(){try{const rows=await BridgeUI.request('/session-log-data');const box=document.getElementById('console');const follow=box.scrollHeight-box.scrollTop-box.clientHeight<40;box.textContent=rows.join('\\n');if(follow)box.scrollTop=box.scrollHeight}catch(e){document.getElementById('console').textContent=e.message}} refresh();setInterval(refresh,1000);"));return
+            if route.path in ("/database","/database-tables","/database-rows"):
+                if not self.allowed() or self.role()!="admin":
+                    self.result({"error":"forbidden"},403);return
+                if route.path=="/database":
+                    self.html_page(bridge_ui.page("Explorateur SQLite","more",page_token,database_page.PANEL,database_page.SCRIPT));return
+                try:
+                    q=urllib.parse.parse_qs(route.query)
+                    def val(name,default=""):return q.get(name,[default])[0]
+                    data=database_browser.overview(path) if route.path=="/database-tables" else database_browser.browse(path,val("table"),q=val("q"),column=val("column"),value=val("value"),sort=val("sort"),direction=val("direction","asc"),page=int(val("page","1")),limit=int(val("limit","50")))
+                    self.result(data)
+                except (ValueError,KeyError):
+                    self.result({"error":"Table ou filtre invalide."},400)
+                return
             if route.path == "/version":
                 if not self.allowed():
                     self.result({"error":"forbidden"},403);return
