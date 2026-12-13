@@ -3,14 +3,15 @@ import json
 import subprocess
 from pathlib import Path
 
-VERSION = "0.8.2.3"
+VERSION = "0.8.3"
 ROOT = Path(__file__).resolve().parents[1]
 CHANGES = (
     "Formulaire de connexion visible en mode local, autorisation serveur conservée.",
     "Une erreur Cookidough ne bloque plus la connexion Cookidoo.",
     "Version et commit visibles sur chaque page de l'application unifiée.",
     "Diagnostic /version et vérification du code installé au démarrage.",
-    "Aucun changement de logique de génération dans cette révision.",
+    "Ajout au calendrier depuis les propositions et les fiches de recettes.",
+    "Diagnostic du bassin de plats correspondant à la cuisine choisie.",
 )
 
 def git_value(*args):
