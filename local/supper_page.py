@@ -21,7 +21,7 @@ PANEL = """
 <label>Cuisine <select id="supper-theme"><option value="varie">Cuisines variées</option><option value="libre">Sans préférence</option><option value="italien">Italienne</option><option value="francais">Française</option><option value="mexicain">Mexicaine</option><option value="quebecois">Québécoise</option><option value="thai">Thaïlandaise</option><option value="indien">Indienne</option><option value="japonais">Japonaise</option><option value="mediterraneen">Méditerranéenne</option><option value="chinois">Chinoise</option><option value="libanais">Libanaise</option><option value="grec">Grecque</option></select></label>
 <label>Semaine du <input id="plan-start" type="date" required></label>
 <button id="supper-generate" type="submit">Générer les scénarios</button>
-<button id="supper-more" type="button" class="secondary" aria-label="Régénérer les propositions">Régénérer</button><button id="supper-confirm" type="button">Confirmer ma semaine</button>
+<button id="supper-more" type="button" class="secondary" aria-label="Régénérer les propositions">Régénérer</button><button id="supper-confirm" type="button">Confirmer ma semaine</button><small>Confirmation locale uniquement. Publication séparée dans Cookidoo.</small>
 </form>
 <div class="ui-actions ui-week-tools">
 <button id="supper-discover" type="button" class="secondary" hidden>Intégrer les suggestions Cookidoo</button>
@@ -40,7 +40,7 @@ PANEL = """
 <button id="supper-view-week" type="button" class="secondary">Vue semaine</button>
 <button id="supper-view-day" type="button" class="secondary">Vue journée</button></div>
 </div>
-<p id="scenario-diagnostics" role="status"></p><p id="plan-status" class="ui-status" role="status"></p>
+<p id="publication-state" role="status">Sélection et confirmation : SQLite uniquement.</p><p id="scenario-diagnostics" role="status"></p><p id="plan-status" class="ui-status" role="status"></p>
 </section>
 <nav id="supper-days" class="ui-day-nav" aria-label="Jours de la semaine"></nav>
 <div id="scenarios" aria-label="Propositions de soupers"></div>
@@ -149,7 +149,17 @@ SCRIPT = r"""
   if(row.components.length||row.locked){
    const kept=el('div',null,'ui-supper-picked supper-picked');
    kept.append(el('h3',row.locked?'Souper verrouillé':'Souper choisi'));
-   row.components.forEach((item,i)=>kept.append(mealCard(item,i)));
+   row.components.forEach((item,i)=>{
+    kept.append(mealCard(item,i));
+    const present=observed?.known&&observed.recipes?.some(r=>key(r)===key(item));
+    const eligible=['official','created'].includes(item.kind)&&!item.id.startsWith('cook-');
+    kept.append(el('p',!eligible?'Préparation locale uniquement':present?(live?'Présent dans Cookidoo · vérifié maintenant':'Présent au dernier relevé Cookidoo'):observed?.known?(live?'À publier · absent de Cookidoo':'Absent au dernier relevé · à vérifier'):'Publication non vérifiée','ui-status'));
+   });
+   if(row.components.length&&editable(row)){
+    const publish=el('a','Publication et journal Cookidoo','ui-button secondary');
+    publish.href='/calendar?start='+encodeURIComponent(row.day);
+    kept.append(publish);
+   }
    if(editable(row)){
     const actions=el('div',null,'ui-actions');
     actions.append(button(row.locked?'Déverrouiller':'Verrouiller',guarded(()=>save(row,row.components,!row.locked))));
@@ -334,6 +344,7 @@ SCRIPT = r"""
  void connection().then(connected=>{
   ui.connected=connected;$('catalog-refresh').disabled=!connected;
   if(connected)void request('/connection').then(d=>{
+   $('publication-state').textContent=d.sync_enabled?'Publication autorisée après confirmation séparée.':'Publication désactivée. Lancer avec -EnableCookidooSync pour autoriser les ajouts.';
    for(const id of ['cookidough-recommend','cookidough-search','cookidough-ingredients','cookidough-history'])$(id).disabled=!d.cookidough;
    $('cookidough-status').textContent=d.cookidough?'Cookidough disponible · lecture seule':'Cookidough indisponible : '+(d.cookidough_error||'relancer l’installation.');
   }).catch(e=>$('cookidough-status').textContent=e.message);
