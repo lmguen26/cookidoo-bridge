@@ -20,6 +20,7 @@ OVERVIEW = """
 <section class="ui-panel"><h2>Analytique</h2><p>Répartition des repas et recettes les plus planifiées.</p><a class="ui-button secondary" href="/plus/analytique">Voir l’analytique</a></section>
 <section class="ui-panel"><h2>Calendrier Cookidoo</h2><p>Comparer vos soupers au calendrier Cookidoo et consulter le journal.</p>
 <a class="ui-button secondary" href="/calendar">Comparer avec Cookidoo</a></section>
+<section class="ui-panel" id="db-panel" hidden><h2>Base SQLite</h2><p>Consulter les tables et filtrer les données locales.</p><a class="ui-button secondary" href="/database">Explorer SQLite</a></section>
 <section class="ui-panel"><h2>Administration</h2><details><summary>Outils avancés</summary><div class="line">
 <a href="/plus/analytique#settings">Profil avancé</a><a href="/inventory#registry">Référentiel des ingrédients</a>
 <a href="/explorer?historique=1">Récupérer les anciens brouillons</a></div></details>
@@ -50,6 +51,7 @@ id('more-connect').onsubmit=async e=>{
  catch(error){id('more-connection').textContent=error.message}finally{form.elements.password.value='';button.disabled=false}
 };
 if(accessRights.admin){
+ id('db-panel').hidden=false;
  const form=id('quick-profile');let initial;
  void moreRequest('/profile').then(value=>{
   initial=value;form.hidden=false;

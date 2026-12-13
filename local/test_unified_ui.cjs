@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as tmp:
   await page.locator('#supper-connect button').click();
   await page.getByText('Cookidoo connecté',{exact:true}).waitFor();
   const build=await (await page.request.get(base+'/version')).json();
-  assert.equal(build.version,'0.8.3.2');
+  assert.equal(build.version,'0.8.3.3');
   assert.match(build.commit,/^[a-f0-9]{40}$/);
   assert.equal(await page.locator('#bridge-version').textContent(),'V'+build.version+' · '+build.commit.slice(0,10));
   assert.ok((await page.title()).includes('V'+build.version));
@@ -231,7 +231,7 @@ with tempfile.TemporaryDirectory() as tmp:
   await desktop.locator('#plan-status').filter({hasText:/Régénération|Aucune nouvelle alternative/}).waitFor();
   assert.equal(await desktop.locator('#scenarios .ui-supper-day').count(),7);
   const date=await desktop.locator('#plan-start').inputValue();
-  await desktop.getByRole('link',{name:'Comparer avec Cookidoo',exact:true}).click();
+  await Promise.all([desktop.waitForURL('**/calendar?start='+date),desktop.locator('#supper-compare').click()]);
   assert.equal(await desktop.locator('#start').inputValue(),date);
   await desktop.goto(base+'/explorer');
   await desktop.locator('#library-results .ui-recipe').first().waitFor();
@@ -239,6 +239,12 @@ with tempfile.TemporaryDirectory() as tmp:
   assert.equal(await desktop.locator('#library-results .ui-recipe:visible').count(),1);
   await desktop.getByRole('button',{name:'Réinitialiser les filtres'}).click();
   assert.ok(await desktop.locator('#library-results .ui-recipe:visible').count()>=2);
+  await desktop.goto(base+'/database');
+  await desktop.locator('#db-grid tbody tr').first().waitFor();
+  await desktop.locator('#db-q').fill('Soupe synthétique');
+  await desktop.locator('#db-filter').getByRole('button',{name:'Appliquer'}).click();
+  await desktop.locator('#db-status').filter({hasText:'1 ligne(s)'}).waitFor();
+  assert.equal(await desktop.locator('#db-grid tbody tr').count(),1);
   await desktop.close();
   for(const width of [375,390,430,768,1024,1440]){
    await page.setViewportSize({width,height:844});
