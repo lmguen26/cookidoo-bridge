@@ -141,6 +141,6 @@ def journal(path, start, end):
         mem.assert_schema(c)
         if not ana.exists(c, "bridge_sync"):
             return []
-        rows = c.execute("""SELECT id,day,status,created_at FROM bridge_sync
+        rows = c.execute("""SELECT id,day,status,created_at,plan,observed,result FROM bridge_sync
             WHERE day BETWEEN ? AND ? ORDER BY created_at DESC LIMIT 100""", (start, end))
-        return [dict(row) for row in rows]
+        return [dict(row, plan=json.loads(row['plan']), observed=json.loads(row['observed']), result=json.loads(row['result']) if row['result'] else None) for row in rows]
