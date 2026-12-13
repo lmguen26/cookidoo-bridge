@@ -94,7 +94,7 @@ SCRIPT = r"""
   history.replaceState(null,'',url);
  }
  function mealCard(item,i){
-  return card({...ui.facts.get(key(item)),...item},{role:roles[i]||'Complément',plannedPortions:item.portions,compact:ui.view==='week'});
+  return card({...ui.facts.get(key(item)),...item},{role:roles[i]||'Complément',plannedPortions:item.portions,compact:ui.view==='week',action:{label:'Ajouter à ma semaine',run:recipe=>BridgeUI.plan(recipe,ui.day)}});
  }
  function totalsLine(totals){
   if(!totals)return '';
@@ -199,7 +199,7 @@ SCRIPT = r"""
    ui.day=data.days.find(row=>row.day===today)?.day||data.days.find(editable)?.day||data.days[0].day;
   rememberDay();render();
   const candidates=data.strategies[mode.value],total=candidates.reduce((n,d)=>n+d.options.length,0);
-  $('scenario-diagnostics').textContent='Catalogue : '+data.catalogue_count+' recettes · '+data.main_count+' plats admissibles avant filtres · '+total+' propositions · génération '+data.rotation;
+  $('scenario-diagnostics').textContent='Catalogue : '+data.catalogue_count+' recettes · '+data.main_count+' plats avant filtres · '+data.theme_main_count+' correspondant à la cuisine · '+total+' propositions · génération '+data.rotation;
   if(regenerate&&previous){
    const signature=options=>JSON.stringify(options.map(o=>key(o.components[0])).sort());
    const old=previous.strategies[mode.value],fresh=data.strategies[mode.value];
@@ -325,6 +325,7 @@ SCRIPT = r"""
  $('supper-confirm').onclick=guarded(async()=>{
   if(ui.data){await request('/supper-confirm',{start:ui.data.start,revisions:ui.data.days.map(row=>row.etag)});await loadWeek()}
  });
+ document.addEventListener('bridge:planned',event=>{ui.day=event.detail.day;start.value=sunday(ui.day);void guarded(loadWeek)()});
  const params=new URLSearchParams(location.search),from=params.get('semaine');
  if([...$('supper-theme').options].some(x=>x.value===params.get('theme')))$('supper-theme').value=params.get('theme');
  start.value=from&&/^\d{4}-\d\d-\d\d$/.test(from)?from:sunday(today);
